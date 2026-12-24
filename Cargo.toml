@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/pog-gate"]
+resolver = "2"

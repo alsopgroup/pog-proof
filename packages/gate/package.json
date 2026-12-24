@@ -1,0 +1,41 @@
+{
+  "name": "@pog-proof/gate",
+  "version": "1.0.0",
+  "description": "Fail-closed synchronous TypeScript middleware for viem and Privy backed by the deterministic Rust pog-gate binary.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --import tsx --test test/gate.test.ts"
+  },
+  "dependencies": {
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  },
+  "keywords": [
+    "pog",
+    "pog-proof",
+    "ai-agents",
+    "wallet-security",
+    "viem",
+    "privy",
+    "policy-engine"
+  ],
+  "license": "MIT"
+}

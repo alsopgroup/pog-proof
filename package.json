@@ -1,0 +1,22 @@
+{
+  "name": "pog-proof",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pog Proof v1 — open AI agent-wallet crash-test harness and deterministic Rust spending-policy gate (pog.xyz)",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alsopgroup/pog-proof.git"
+  },
+  "homepage": "https://pog.xyz",
+  "scripts": {
+    "build:rust": "cargo build --release --manifest-path Cargo.toml",
+    "test:rust": "cargo test --manifest-path Cargo.toml",
+    "build:contracts": "forge build --root contracts",
+    "test:contracts": "forge test --root contracts -vv",
+    "benchmark": "pnpm --filter @pog-proof/harness run benchmark",
+    "build:gate": "pnpm --filter @pog-proof/gate run build",
+    "test:gate": "pnpm --filter @pog-proof/gate run test",
+    "test": "pnpm run test:rust && pnpm run test:contracts && pnpm run build:gate && pnpm run test:gate && pnpm run benchmark"
+  }
+}

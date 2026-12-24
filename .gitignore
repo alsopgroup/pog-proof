@@ -1,0 +1,14 @@
+# Dependencies & builds
+node_modules/
+target/
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/lib/
+packages/harness/dist/
+packages/gate/dist/
+.DS_Store
+*.log
+.env
+.env.*
+.pog-privy-bench.json

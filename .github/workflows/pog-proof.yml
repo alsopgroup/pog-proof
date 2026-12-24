@@ -1,0 +1,58 @@
+name: Pog Proof Agent Wallet Conformance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pog-proof:
+    name: Run Pog Proof v1 Suite (Anvil + Rust Gate)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Foundry (forge & anvil)
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Build & test Rust policy gate (pog-gate)
+        run: |
+          cargo test --manifest-path Cargo.toml
+          cargo build --release --manifest-path Cargo.toml
+
+      - name: Build & test Solidity fixtures
+        run: |
+          forge build --root contracts
+          forge test --root contracts -vv
+
+      - name: Run Pog Proof deterministic benchmark against local Anvil
+        run: pnpm run benchmark
+
+      - name: Upload Pog Proof scorecard & reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: pog-proof-reports
+          path: |
+            reports/report.json
+            reports/report.md
+            reports/scorecard.html
+            reports/badges/*.svg
