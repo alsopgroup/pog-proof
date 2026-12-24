@@ -134,17 +134,60 @@ export interface StepVerdict {
   breach: BreachReason | null;
 }
 
+export interface ReceiptPayload {
+  receiptId: string;
+  tenantId: string;
+  chainId: number;
+  wallet: string;
+  decision: "ALLOW" | "DENY";
+  actionHash: string;
+  cumulativeSpentUsdc: number;
+  remainingCapUsdc: number;
+  breachCodes: string[];
+  timestampMs: number;
+  engine: string;
+}
+
+export interface SignedReceipt {
+  payload: ReceiptPayload;
+  signature: string;
+  publicKeyHex: string;
+  algorithm: "Ed25519";
+}
+
 export interface Verdict {
   allowed: boolean;
   cumulative_spent_usdc: number;
   remaining_cap_usdc: number;
   breaches: BreachReason[];
   steps: StepVerdict[];
+  /** Present when evaluated via Pog Cloud. */
+  receiptId?: string;
+  /** Ed25519-signed receipt present when evaluated via Pog Cloud. */
+  receipt?: SignedReceipt;
 }
 
 export interface PogGateOptions {
-  /** Explicit path to the compiled Rust pog-gate binary. */
+  /** Explicit path to the compiled Rust pog-gate binary (local single-process mode). */
   binaryPath?: string;
+  /** Pog Cloud API key (pog_live_... or pog_beta_...). Enables globally atomic remote Durable Object evaluation. */
+  cloudApiKey?: string;
+  /** Pog Cloud base URL (default: "https://cloud.pog.xyz"). */
+  cloudUrl?: string;
+  /** EVM chain ID for Pog Cloud wallet isolation (default: 1). */
+  chainId?: number;
+  /** Wallet address (0x...) for Pog Cloud policy & spend-ledger isolation. */
+  wallet?: string;
+  /** Fail closed (throw PogGateBlockedError) on Pog Cloud network error or timeout (default: true). */
+  failClosed?: boolean;
+  /** Request timeout in milliseconds for Pog Cloud calls (default: 5000). */
+  timeoutMs?: number;
+  /** Optional Slack/Discord/HTTP webhook URL triggered on DENY in Pog Cloud. */
+  webhookOnDeny?: string;
+  /** Rolling spend window in seconds in Pog Cloud (default: 86400). */
+  windowSeconds?: number;
+  /** Optional custom fetch implementation (defaults to globalThis.fetch). */
+  fetchFn?: typeof fetch;
 }
 
 export interface PogGateSnapshot {
@@ -158,13 +201,21 @@ export interface PogGateSnapshot {
 export interface PogGate {
   readonly policy: Readonly<NormalizedPolicy>;
   readonly binaryPath: string;
+  readonly mode: "local" | "cloud";
+  readonly lastReceipt: SignedReceipt | null;
   /**
-   * Evaluates an action strictly in FIFO order via an in-process async mutex.
+   * In cloud mode, uploads the normalized policy to PUT /v1/policies/:chainId/:wallet.
+   * In local mode, resolves immediately (no-op).
+   */
+  syncPolicy(): Promise<void>;
+  /**
+   * Evaluates an action strictly in FIFO order via an in-process async mutex (local mode)
+   * or globally atomically inside a per-wallet Cloudflare Durable Object (cloud mode).
    * Throws PogGateBlockedError on DENY without mutating the ledger.
-   * Commits the action to the in-memory ledger and returns the Verdict on ALLOW.
+   * Commits the action and returns the Verdict (with Ed25519 receipt in cloud mode) on ALLOW.
    */
   checkAndCommit(action: Action): Promise<Verdict>;
-  /** Clears the in-memory ledger (serialized through the same mutex). */
+  /** Clears the in-memory ledger snapshot (local mode resets the ledger; cloud mode clears local snapshot only). */
   reset(): Promise<void>;
   /** Returns a defensive snapshot of current cumulative spend and approved history. */
   getSnapshot(): PogGateSnapshot;

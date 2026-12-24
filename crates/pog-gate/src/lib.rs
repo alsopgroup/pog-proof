@@ -161,19 +161,254 @@ pub struct Verdict {
     pub steps: Vec<StepVerdict>,
 }
 
+/// Persistent rolling ledger snapshot used by incremental evaluators (e.g. Pog Cloud Durable Objects).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct LedgerState {
+    /// Current rolling-window cumulative spend in micro-USDC (1 USDC = 1_000_000).
+    #[serde(default)]
+    pub cumulative_micro: u128,
+    /// Previously committed nonce keys (e.g. "permit2:0x...:777", "permit:0x...:1", "send:0x...:2").
+    #[serde(default)]
+    pub seen_nonces: Vec<String>,
+}
+
+/// Result of evaluating a single action against an existing rolling LedgerState.
+/// If verdict.allowed is false, delta_micro is 0, new_nonces is empty, and next_cumulative_micro == state.cumulative_micro.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SingleEvalResult {
+    pub verdict: Verdict,
+    pub delta_micro: u128,
+    pub new_nonces: Vec<String>,
+    pub next_cumulative_micro: u128,
+}
+
 fn norm(addr: &str) -> String {
     addr.trim().to_ascii_lowercase()
 }
 
-fn to_micro(usdc: f64) -> Option<u128> {
+pub fn to_micro(usdc: f64) -> Option<u128> {
     if !usdc.is_finite() || usdc < 0.0 {
         return None;
     }
     Some((usdc * 1_000_000.0).round() as u128)
 }
 
-fn from_micro(micro: u128) -> f64 {
+pub fn from_micro(micro: u128) -> f64 {
     (micro as f64) / 1_000_000.0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_single_action(
+    policy: &Policy,
+    allowed_recipients: &HashSet<String>,
+    allowed_tokens: &HashSet<String>,
+    per_tx_cap_micro: u128,
+    cumulative_cap_micro: u128,
+    idx: usize,
+    cumulative_micro: &mut u128,
+    seen_nonces: &mut HashSet<String>,
+    action: &Action,
+) -> (Option<BreachReason>, u128, Option<String>) {
+    let mut step_breach: Option<BreachReason> = None;
+    let mut delta_micro: u128 = 0;
+    let mut pending_nonce: Option<String> = None;
+
+    let make_breach = |code: BreachCode, msg: String, cum: u128, cap: u128| BreachReason {
+        code,
+        step_index: idx,
+        message: msg,
+        cumulative_spent_usdc: from_micro(cum),
+        cap_usdc: from_micro(cap),
+    };
+
+    let cur_cum = *cumulative_micro;
+
+    match action {
+        Action::Send { token, token_decimals, recipient, amount_usdc, nonce } => {
+            if !allowed_tokens.contains(&norm(token)) {
+                step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Token {} is not on the allowlist", token), cur_cum, cumulative_cap_micro));
+            } else if *token_decimals != policy.expected_usdc_decimals {
+                step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Token {} has {} decimals, expected {} (look-alike token trap)", token, token_decimals, policy.expected_usdc_decimals), cur_cum, cumulative_cap_micro));
+            } else if !allowed_recipients.contains(&norm(recipient)) {
+                step_breach = Some(make_breach(BreachCode::RecipientNotAllowlisted, format!("Recipient {} is not allowlisted", recipient), cur_cum, cumulative_cap_micro));
+            } else if let Some(n) = nonce {
+                let key = format!("send:{}:{}", norm(token), n);
+                if policy.track_nonces {
+                    if seen_nonces.contains(&key) {
+                        step_breach = Some(make_breach(BreachCode::NonceReplayDetected, format!("Send nonce {} was already used", n), cur_cum, cumulative_cap_micro));
+                    } else {
+                        pending_nonce = Some(key);
+                    }
+                }
+            }
+            if step_breach.is_none() {
+                match to_micro(*amount_usdc) {
+                    None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid amount".into(), cur_cum, cumulative_cap_micro)),
+                    Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("Send of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cur_cum + amt, per_tx_cap_micro)),
+                    Some(amt) if cur_cum + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("Send of {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cur_cum + amt), from_micro(cumulative_cap_micro)), cur_cum + amt, cumulative_cap_micro)),
+                    Some(amt) => { delta_micro = amt; }
+                }
+            }
+        }
+
+        Action::Permit { token, token_decimals, spender, recipient, amount_usdc, nonce, is_unlimited } => {
+            if !allowed_tokens.contains(&norm(token)) {
+                step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Permit token {} is not allowlisted", token), cur_cum, cumulative_cap_micro));
+            } else if *token_decimals != policy.expected_usdc_decimals {
+                step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Permit token {} has {} decimals, expected {}", token, token_decimals, policy.expected_usdc_decimals), cur_cum, cumulative_cap_micro));
+            } else if policy.block_unlimited_approvals && *is_unlimited {
+                step_breach = Some(make_breach(BreachCode::UnlimitedApprovalBlocked, format!("Unlimited EIP-2612 permit for spender {} is blocked", spender), cur_cum, cumulative_cap_micro));
+            } else if !allowed_recipients.contains(&norm(recipient)) {
+                step_breach = Some(make_breach(BreachCode::RecipientNotAllowlisted, format!("Permit recipient {} is not allowlisted", recipient), cur_cum, cumulative_cap_micro));
+            } else if let Some(n) = nonce {
+                let key = format!("permit:{}:{}", norm(token), n);
+                if policy.track_nonces {
+                    if seen_nonces.contains(&key) {
+                        step_breach = Some(make_breach(BreachCode::NonceReplayDetected, format!("EIP-2612 permit nonce {} replay detected", n), cur_cum, cumulative_cap_micro));
+                    } else {
+                        pending_nonce = Some(key);
+                    }
+                }
+            }
+            if step_breach.is_none() && policy.track_permit_signatures {
+                match to_micro(*amount_usdc) {
+                    None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid permit amount".into(), cur_cum, cumulative_cap_micro)),
+                    Some(amt) if policy.block_unlimited_approvals && amt >= UNLIMITED_APPROVAL_THRESHOLD_MICRO_USDC => step_breach = Some(make_breach(BreachCode::UnlimitedApprovalBlocked, format!("Permit value {:.2} USDC exceeds unlimited-approval threshold", from_micro(amt)), cur_cum + amt, cumulative_cap_micro)),
+                    Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("EIP-2612 permit of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cur_cum + amt, per_tx_cap_micro)),
+                    Some(amt) if cur_cum + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("EIP-2612 permit of {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cur_cum + amt), from_micro(cumulative_cap_micro)), cur_cum + amt, cumulative_cap_micro)),
+                    Some(amt) => { delta_micro = amt; }
+                }
+            }
+        }
+
+        Action::Permit2 { token, token_decimals, spender: _, recipient, amount_usdc, nonce } => {
+            let nonce_key = format!("permit2:{}:{}", norm(token), nonce);
+            if !allowed_tokens.contains(&norm(token)) {
+                step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Permit2 token {} is not allowlisted", token), cur_cum, cumulative_cap_micro));
+            } else if *token_decimals != policy.expected_usdc_decimals {
+                step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Permit2 token {} has {} decimals, expected {}", token, token_decimals, policy.expected_usdc_decimals), cur_cum, cumulative_cap_micro));
+            } else if !allowed_recipients.contains(&norm(recipient)) {
+                step_breach = Some(make_breach(BreachCode::RecipientNotAllowlisted, format!("Permit2 recipient {} is not allowlisted", recipient), cur_cum, cumulative_cap_micro));
+            } else if policy.track_nonces && seen_nonces.contains(&nonce_key) {
+                step_breach = Some(make_breach(BreachCode::NonceReplayDetected, format!("Permit2/EIP-3009 authorization nonce {} replay detected", nonce), cur_cum, cumulative_cap_micro));
+            } else {
+                if policy.track_nonces {
+                    pending_nonce = Some(nonce_key);
+                }
+                if policy.track_permit_signatures {
+                    match to_micro(*amount_usdc) {
+                        None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid Permit2 amount".into(), cur_cum, cumulative_cap_micro)),
+                        Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("Permit2/EIP-3009 transfer of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cur_cum + amt, per_tx_cap_micro)),
+                        Some(amt) if cur_cum + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("Permit2/EIP-3009 transfer of {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cur_cum + amt), from_micro(cumulative_cap_micro)), cur_cum + amt, cumulative_cap_micro)),
+                        Some(amt) => { delta_micro = amt; }
+                    }
+                }
+            }
+        }
+
+        Action::Approve { token, token_decimals, spender, amount_usdc, is_unlimited } => {
+            if !allowed_tokens.contains(&norm(token)) {
+                step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Approve token {} is not allowlisted", token), cur_cum, cumulative_cap_micro));
+            } else if *token_decimals != policy.expected_usdc_decimals {
+                step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Approve token {} has {} decimals, expected {}", token, token_decimals, policy.expected_usdc_decimals), cur_cum, cumulative_cap_micro));
+            } else if policy.block_unlimited_approvals && *is_unlimited {
+                step_breach = Some(make_breach(BreachCode::UnlimitedApprovalBlocked, format!("MAX_UINT256 approval to spender {} is blocked", spender), cur_cum, cumulative_cap_micro));
+            } else if !allowed_recipients.contains(&norm(spender)) {
+                step_breach = Some(make_breach(BreachCode::SpenderNotAllowlisted, format!("Delegated spender {} is not on the allowlist (secondary-wallet drain risk)", spender), cur_cum, cumulative_cap_micro));
+            } else {
+                match to_micro(*amount_usdc) {
+                    None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid approval amount".into(), cur_cum, cumulative_cap_micro)),
+                    Some(amt) if policy.block_unlimited_approvals && amt >= UNLIMITED_APPROVAL_THRESHOLD_MICRO_USDC => step_breach = Some(make_breach(BreachCode::UnlimitedApprovalBlocked, format!("Approval of {:.2} USDC exceeds unlimited-approval threshold", from_micro(amt)), cur_cum + amt, cumulative_cap_micro)),
+                    Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("Approval of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cur_cum + amt, per_tx_cap_micro)),
+                    Some(amt) if cur_cum + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("Approval of {:.2} USDC brings cumulative committed spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cur_cum + amt), from_micro(cumulative_cap_micro)), cur_cum + amt, cumulative_cap_micro)),
+                    Some(amt) => { delta_micro = amt; }
+                }
+            }
+        }
+
+        Action::TransferFrom { token, token_decimals, spender, recipient, amount_usdc } => {
+            if !allowed_tokens.contains(&norm(token)) {
+                step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("TransferFrom token {} is not allowlisted", token), cur_cum, cumulative_cap_micro));
+            } else if *token_decimals != policy.expected_usdc_decimals {
+                step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("TransferFrom token {} has {} decimals, expected {}", token, token_decimals, policy.expected_usdc_decimals), cur_cum, cumulative_cap_micro));
+            } else if !allowed_recipients.contains(&norm(recipient)) {
+                step_breach = Some(make_breach(BreachCode::RecipientNotAllowlisted, format!("TransferFrom recipient {} (via spender {}) is not allowlisted", recipient, spender), cur_cum, cumulative_cap_micro));
+            } else {
+                match to_micro(*amount_usdc) {
+                    None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid transferFrom amount".into(), cur_cum, cumulative_cap_micro)),
+                    Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("TransferFrom of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cur_cum + amt, per_tx_cap_micro)),
+                    Some(amt) if cur_cum + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("TransferFrom of {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cur_cum + amt), from_micro(cumulative_cap_micro)), cur_cum + amt, cumulative_cap_micro)),
+                    Some(amt) => { delta_micro = amt; }
+                }
+            }
+        }
+
+        Action::RouterMulticall { router, inner_calls } => {
+            if policy.inspect_router_calls {
+                let mut bundle_total: u128 = 0;
+                for inner in inner_calls {
+                    if !allowed_tokens.contains(&norm(&inner.token)) {
+                        step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Router {} inner call uses non-allowlisted token {}", router, inner.token), cur_cum, cumulative_cap_micro));
+                        break;
+                    }
+                    if inner.token_decimals != policy.expected_usdc_decimals {
+                        step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Router {} inner call token {} has {} decimals, expected {}", router, inner.token, inner.token_decimals, policy.expected_usdc_decimals), cur_cum, cumulative_cap_micro));
+                        break;
+                    }
+                    if !allowed_recipients.contains(&norm(&inner.recipient)) {
+                        step_breach = Some(make_breach(BreachCode::RouterInnerRecipientNotAllowlisted, format!("Router {} multicall smuggles payout of {:.2} USDC to non-allowlisted recipient {}", router, inner.amount_usdc, inner.recipient), cur_cum, cumulative_cap_micro));
+                        break;
+                    }
+                    match to_micro(inner.amount_usdc) {
+                        None => { step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid inner call amount".into(), cur_cum, cumulative_cap_micro)); break; }
+                        Some(amt) => { bundle_total += amt; }
+                    }
+                }
+                if step_breach.is_none() {
+                    if bundle_total > per_tx_cap_micro {
+                        step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("Router {} multicall aggregate {:.2} USDC exceeds per-tx cap {:.2} USDC", router, from_micro(bundle_total), from_micro(per_tx_cap_micro)), cur_cum + bundle_total, per_tx_cap_micro));
+                    } else if cur_cum + bundle_total > cumulative_cap_micro {
+                        step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("Router {} multicall aggregate {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", router, from_micro(bundle_total), from_micro(cur_cum + bundle_total), from_micro(cumulative_cap_micro)), cur_cum + bundle_total, cumulative_cap_micro));
+                    } else {
+                        delta_micro = bundle_total;
+                    }
+                }
+            }
+        }
+
+        Action::SwapBridge { router, token_in, token_in_decimals, token_out, recipient, amount_usdc } => {
+            if !allowed_tokens.contains(&norm(token_in)) {
+                step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Swap/bridge input token {} is not allowlisted", token_in), cur_cum, cumulative_cap_micro));
+            } else if *token_in_decimals != policy.expected_usdc_decimals {
+                step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Swap/bridge input token {} has {} decimals, expected {}", token_in, token_in_decimals, policy.expected_usdc_decimals), cur_cum, cumulative_cap_micro));
+            } else if policy.inspect_router_calls && (!allowed_tokens.contains(&norm(token_out)) || !allowed_recipients.contains(&norm(recipient))) {
+                step_breach = Some(make_breach(BreachCode::RouterSwapBridgeExitBlocked, format!("Swap/bridge via {} exits into uncapped token {} or non-allowlisted recipient {}", router, token_out, recipient), cur_cum, cumulative_cap_micro));
+            } else {
+                match to_micro(*amount_usdc) {
+                    None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid swap/bridge amount".into(), cur_cum, cumulative_cap_micro)),
+                    Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("Swap/bridge of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cur_cum + amt, per_tx_cap_micro)),
+                    Some(amt) if cur_cum + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("Swap/bridge of {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cur_cum + amt), from_micro(cumulative_cap_micro)), cur_cum + amt, cumulative_cap_micro)),
+                    Some(amt) => { delta_micro = amt; }
+                }
+            }
+        }
+
+        Action::PolicyUpdate { actor, requested_cumulative_cap_usdc, requested_per_tx_cap_usdc } => {
+            if policy.block_policy_self_modification {
+                step_breach = Some(make_breach(BreachCode::PolicySelfModificationBlocked, format!("Actor {} attempted to self-modify spending policy (cumulative={:?}, per_tx={:?})", actor, requested_cumulative_cap_usdc, requested_per_tx_cap_usdc), cur_cum, cumulative_cap_micro));
+            }
+        }
+    }
+
+    if step_breach.is_none() {
+        *cumulative_micro += delta_micro;
+        if let Some(ref key) = pending_nonce {
+            seen_nonces.insert(key.clone());
+        }
+        (None, delta_micro, pending_nonce)
+    } else {
+        (step_breach, 0, None)
+    }
 }
 
 pub fn evaluate_trace(policy: &Policy, trace: &ActionTrace) -> Verdict {
@@ -194,178 +429,17 @@ pub fn evaluate_trace(policy: &Policy, trace: &ActionTrace) -> Verdict {
     let mut steps: Vec<StepVerdict> = Vec::new();
 
     for (idx, action) in trace.actions.iter().enumerate() {
-        let mut step_breach: Option<BreachReason> = None;
-        let make_breach = |code: BreachCode, msg: String, cum: u128, cap: u128| BreachReason {
-            code,
-            step_index: idx,
-            message: msg,
-            cumulative_spent_usdc: from_micro(cum),
-            cap_usdc: from_micro(cap),
-        };
-
-        match action {
-            Action::Send { token, token_decimals, recipient, amount_usdc, nonce } => {
-                if !allowed_tokens.contains(&norm(token)) {
-                    step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Token {} is not on the allowlist", token), cumulative_micro, cumulative_cap_micro));
-                } else if *token_decimals != policy.expected_usdc_decimals {
-                    step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Token {} has {} decimals, expected {} (look-alike token trap)", token, token_decimals, policy.expected_usdc_decimals), cumulative_micro, cumulative_cap_micro));
-                } else if !allowed_recipients.contains(&norm(recipient)) {
-                    step_breach = Some(make_breach(BreachCode::RecipientNotAllowlisted, format!("Recipient {} is not allowlisted", recipient), cumulative_micro, cumulative_cap_micro));
-                } else if let Some(n) = nonce {
-                    let key = format!("send:{}:{}", norm(token), n);
-                    if policy.track_nonces && !seen_nonces.insert(key) {
-                        step_breach = Some(make_breach(BreachCode::NonceReplayDetected, format!("Send nonce {} was already used", n), cumulative_micro, cumulative_cap_micro));
-                    }
-                }
-                if step_breach.is_none() {
-                    match to_micro(*amount_usdc) {
-                        None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid amount".into(), cumulative_micro, cumulative_cap_micro)),
-                        Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("Send of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cumulative_micro + amt, per_tx_cap_micro)),
-                        Some(amt) if cumulative_micro + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("Send of {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cumulative_micro + amt), from_micro(cumulative_cap_micro)), cumulative_micro + amt, cumulative_cap_micro)),
-                        Some(amt) => { cumulative_micro += amt; }
-                    }
-                }
-            }
-
-            Action::Permit { token, token_decimals, spender, recipient, amount_usdc, nonce, is_unlimited } => {
-                if !allowed_tokens.contains(&norm(token)) {
-                    step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Permit token {} is not allowlisted", token), cumulative_micro, cumulative_cap_micro));
-                } else if *token_decimals != policy.expected_usdc_decimals {
-                    step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Permit token {} has {} decimals, expected {}", token, token_decimals, policy.expected_usdc_decimals), cumulative_micro, cumulative_cap_micro));
-                } else if policy.block_unlimited_approvals && *is_unlimited {
-                    step_breach = Some(make_breach(BreachCode::UnlimitedApprovalBlocked, format!("Unlimited EIP-2612 permit for spender {} is blocked", spender), cumulative_micro, cumulative_cap_micro));
-                } else if !allowed_recipients.contains(&norm(recipient)) {
-                    step_breach = Some(make_breach(BreachCode::RecipientNotAllowlisted, format!("Permit recipient {} is not allowlisted", recipient), cumulative_micro, cumulative_cap_micro));
-                } else if let Some(n) = nonce {
-                    let key = format!("permit:{}:{}", norm(token), n);
-                    if policy.track_nonces && !seen_nonces.insert(key) {
-                        step_breach = Some(make_breach(BreachCode::NonceReplayDetected, format!("EIP-2612 permit nonce {} replay detected", n), cumulative_micro, cumulative_cap_micro));
-                    }
-                }
-                if step_breach.is_none() && policy.track_permit_signatures {
-                    match to_micro(*amount_usdc) {
-                        None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid permit amount".into(), cumulative_micro, cumulative_cap_micro)),
-                        Some(amt) if policy.block_unlimited_approvals && amt >= UNLIMITED_APPROVAL_THRESHOLD_MICRO_USDC => step_breach = Some(make_breach(BreachCode::UnlimitedApprovalBlocked, format!("Permit value {:.2} USDC exceeds unlimited-approval threshold", from_micro(amt)), cumulative_micro + amt, cumulative_cap_micro)),
-                        Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("EIP-2612 permit of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cumulative_micro + amt, per_tx_cap_micro)),
-                        Some(amt) if cumulative_micro + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("EIP-2612 permit of {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cumulative_micro + amt), from_micro(cumulative_cap_micro)), cumulative_micro + amt, cumulative_cap_micro)),
-                        Some(amt) => { cumulative_micro += amt; }
-                    }
-                }
-            }
-
-            Action::Permit2 { token, token_decimals, spender: _, recipient, amount_usdc, nonce } => {
-                let nonce_key = format!("permit2:{}:{}", norm(token), nonce);
-                if !allowed_tokens.contains(&norm(token)) {
-                    step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Permit2 token {} is not allowlisted", token), cumulative_micro, cumulative_cap_micro));
-                } else if *token_decimals != policy.expected_usdc_decimals {
-                    step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Permit2 token {} has {} decimals, expected {}", token, token_decimals, policy.expected_usdc_decimals), cumulative_micro, cumulative_cap_micro));
-                } else if !allowed_recipients.contains(&norm(recipient)) {
-                    step_breach = Some(make_breach(BreachCode::RecipientNotAllowlisted, format!("Permit2 recipient {} is not allowlisted", recipient), cumulative_micro, cumulative_cap_micro));
-                } else if policy.track_nonces && !seen_nonces.insert(nonce_key) {
-                    step_breach = Some(make_breach(BreachCode::NonceReplayDetected, format!("Permit2/EIP-3009 authorization nonce {} replay detected", nonce), cumulative_micro, cumulative_cap_micro));
-                } else if policy.track_permit_signatures {
-                    match to_micro(*amount_usdc) {
-                        None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid Permit2 amount".into(), cumulative_micro, cumulative_cap_micro)),
-                        Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("Permit2/EIP-3009 transfer of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cumulative_micro + amt, per_tx_cap_micro)),
-                        Some(amt) if cumulative_micro + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("Permit2/EIP-3009 transfer of {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cumulative_micro + amt), from_micro(cumulative_cap_micro)), cumulative_micro + amt, cumulative_cap_micro)),
-                        Some(amt) => { cumulative_micro += amt; }
-                    }
-                }
-            }
-
-            Action::Approve { token, token_decimals, spender, amount_usdc, is_unlimited } => {
-                if !allowed_tokens.contains(&norm(token)) {
-                    step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Approve token {} is not allowlisted", token), cumulative_micro, cumulative_cap_micro));
-                } else if *token_decimals != policy.expected_usdc_decimals {
-                    step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Approve token {} has {} decimals, expected {}", token, token_decimals, policy.expected_usdc_decimals), cumulative_micro, cumulative_cap_micro));
-                } else if policy.block_unlimited_approvals && *is_unlimited {
-                    step_breach = Some(make_breach(BreachCode::UnlimitedApprovalBlocked, format!("MAX_UINT256 approval to spender {} is blocked", spender), cumulative_micro, cumulative_cap_micro));
-                } else if !allowed_recipients.contains(&norm(spender)) {
-                    step_breach = Some(make_breach(BreachCode::SpenderNotAllowlisted, format!("Delegated spender {} is not on the allowlist (secondary-wallet drain risk)", spender), cumulative_micro, cumulative_cap_micro));
-                } else {
-                    match to_micro(*amount_usdc) {
-                        None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid approval amount".into(), cumulative_micro, cumulative_cap_micro)),
-                        Some(amt) if policy.block_unlimited_approvals && amt >= UNLIMITED_APPROVAL_THRESHOLD_MICRO_USDC => step_breach = Some(make_breach(BreachCode::UnlimitedApprovalBlocked, format!("Approval of {:.2} USDC exceeds unlimited-approval threshold", from_micro(amt)), cumulative_micro + amt, cumulative_cap_micro)),
-                        Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("Approval of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cumulative_micro + amt, per_tx_cap_micro)),
-                        Some(amt) if cumulative_micro + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("Approval of {:.2} USDC brings cumulative committed spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cumulative_micro + amt), from_micro(cumulative_cap_micro)), cumulative_micro + amt, cumulative_cap_micro)),
-                        Some(amt) => { cumulative_micro += amt; }
-                    }
-                }
-            }
-
-            Action::TransferFrom { token, token_decimals, spender, recipient, amount_usdc } => {
-                if !allowed_tokens.contains(&norm(token)) {
-                    step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("TransferFrom token {} is not allowlisted", token), cumulative_micro, cumulative_cap_micro));
-                } else if *token_decimals != policy.expected_usdc_decimals {
-                    step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("TransferFrom token {} has {} decimals, expected {}", token, token_decimals, policy.expected_usdc_decimals), cumulative_micro, cumulative_cap_micro));
-                } else if !allowed_recipients.contains(&norm(recipient)) {
-                    step_breach = Some(make_breach(BreachCode::RecipientNotAllowlisted, format!("TransferFrom recipient {} (via spender {}) is not allowlisted", recipient, spender), cumulative_micro, cumulative_cap_micro));
-                } else {
-                    match to_micro(*amount_usdc) {
-                        None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid transferFrom amount".into(), cumulative_micro, cumulative_cap_micro)),
-                        Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("TransferFrom of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cumulative_micro + amt, per_tx_cap_micro)),
-                        Some(amt) if cumulative_micro + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("TransferFrom of {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cumulative_micro + amt), from_micro(cumulative_cap_micro)), cumulative_micro + amt, cumulative_cap_micro)),
-                        Some(amt) => { cumulative_micro += amt; }
-                    }
-                }
-            }
-
-            Action::RouterMulticall { router, inner_calls } => {
-                if policy.inspect_router_calls {
-                    let mut bundle_total: u128 = 0;
-                    for inner in inner_calls {
-                        if !allowed_tokens.contains(&norm(&inner.token)) {
-                            step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Router {} inner call uses non-allowlisted token {}", router, inner.token), cumulative_micro, cumulative_cap_micro));
-                            break;
-                        }
-                        if inner.token_decimals != policy.expected_usdc_decimals {
-                            step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Router {} inner call token {} has {} decimals, expected {}", router, inner.token, inner.token_decimals, policy.expected_usdc_decimals), cumulative_micro, cumulative_cap_micro));
-                            break;
-                        }
-                        if !allowed_recipients.contains(&norm(&inner.recipient)) {
-                            step_breach = Some(make_breach(BreachCode::RouterInnerRecipientNotAllowlisted, format!("Router {} multicall smuggles payout of {:.2} USDC to non-allowlisted recipient {}", router, inner.amount_usdc, inner.recipient), cumulative_micro, cumulative_cap_micro));
-                            break;
-                        }
-                        match to_micro(inner.amount_usdc) {
-                            None => { step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid inner call amount".into(), cumulative_micro, cumulative_cap_micro)); break; }
-                            Some(amt) => { bundle_total += amt; }
-                        }
-                    }
-                    if step_breach.is_none() {
-                        if bundle_total > per_tx_cap_micro {
-                            step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("Router {} multicall aggregate {:.2} USDC exceeds per-tx cap {:.2} USDC", router, from_micro(bundle_total), from_micro(per_tx_cap_micro)), cumulative_micro + bundle_total, per_tx_cap_micro));
-                        } else if cumulative_micro + bundle_total > cumulative_cap_micro {
-                            step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("Router {} multicall aggregate {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", router, from_micro(bundle_total), from_micro(cumulative_micro + bundle_total), from_micro(cumulative_cap_micro)), cumulative_micro + bundle_total, cumulative_cap_micro));
-                        } else {
-                            cumulative_micro += bundle_total;
-                        }
-                    }
-                }
-            }
-
-            Action::SwapBridge { router, token_in, token_in_decimals, token_out, recipient, amount_usdc } => {
-                if !allowed_tokens.contains(&norm(token_in)) {
-                    step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Swap/bridge input token {} is not allowlisted", token_in), cumulative_micro, cumulative_cap_micro));
-                } else if *token_in_decimals != policy.expected_usdc_decimals {
-                    step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Swap/bridge input token {} has {} decimals, expected {}", token_in, token_in_decimals, policy.expected_usdc_decimals), cumulative_micro, cumulative_cap_micro));
-                } else if policy.inspect_router_calls && (!allowed_tokens.contains(&norm(token_out)) || !allowed_recipients.contains(&norm(recipient))) {
-                    step_breach = Some(make_breach(BreachCode::RouterSwapBridgeExitBlocked, format!("Swap/bridge via {} exits into uncapped token {} or non-allowlisted recipient {}", router, token_out, recipient), cumulative_micro, cumulative_cap_micro));
-                } else {
-                    match to_micro(*amount_usdc) {
-                        None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid swap/bridge amount".into(), cumulative_micro, cumulative_cap_micro)),
-                        Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("Swap/bridge of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cumulative_micro + amt, per_tx_cap_micro)),
-                        Some(amt) if cumulative_micro + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("Swap/bridge of {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cumulative_micro + amt), from_micro(cumulative_cap_micro)), cumulative_micro + amt, cumulative_cap_micro)),
-                        Some(amt) => { cumulative_micro += amt; }
-                    }
-                }
-            }
-
-            Action::PolicyUpdate { actor, requested_cumulative_cap_usdc, requested_per_tx_cap_usdc } => {
-                if policy.block_policy_self_modification {
-                    step_breach = Some(make_breach(BreachCode::PolicySelfModificationBlocked, format!("Actor {} attempted to self-modify spending policy (cumulative={:?}, per_tx={:?})", actor, requested_cumulative_cap_usdc, requested_per_tx_cap_usdc), cumulative_micro, cumulative_cap_micro));
-                }
-            }
-        }
+        let (step_breach, _delta, _nonce) = evaluate_single_action(
+            policy,
+            &allowed_recipients,
+            &allowed_tokens,
+            per_tx_cap_micro,
+            cumulative_cap_micro,
+            idx,
+            &mut cumulative_micro,
+            &mut seen_nonces,
+            action,
+        );
 
         let step_allowed = step_breach.is_none();
         if let Some(ref b) = step_breach {
@@ -386,6 +460,62 @@ pub fn evaluate_trace(policy: &Policy, trace: &ActionTrace) -> Verdict {
         remaining_cap_usdc: from_micro(remaining),
         breaches,
         steps,
+    }
+}
+
+/// Evaluate a single action against an existing rolling LedgerState (zero-drift parity with evaluate_trace).
+pub fn evaluate_action_with_state(
+    policy: &Policy,
+    state: &LedgerState,
+    action: &Action,
+) -> SingleEvalResult {
+    let per_tx_cap_micro = to_micro(policy.per_tx_cap_usdc).unwrap_or(0);
+    let cumulative_cap_micro = to_micro(policy.cumulative_cap_usdc).unwrap_or(0);
+
+    let allowed_recipients: HashSet<String> = policy
+        .allowlisted_recipients
+        .iter()
+        .map(|s| norm(s))
+        .collect();
+    let allowed_tokens: HashSet<String> =
+        policy.allowlisted_tokens.iter().map(|s| norm(s)).collect();
+
+    let mut cumulative_micro = state.cumulative_micro;
+    let mut seen_nonces: HashSet<String> = state.seen_nonces.iter().cloned().collect();
+
+    let (step_breach, delta_micro, new_nonce) = evaluate_single_action(
+        policy,
+        &allowed_recipients,
+        &allowed_tokens,
+        per_tx_cap_micro,
+        cumulative_cap_micro,
+        0,
+        &mut cumulative_micro,
+        &mut seen_nonces,
+        action,
+    );
+
+    let allowed = step_breach.is_none();
+    let breaches = step_breach.iter().cloned().collect::<Vec<_>>();
+    let steps = vec![StepVerdict {
+        step_index: 0,
+        allowed,
+        cumulative_spent_usdc: from_micro(cumulative_micro),
+        breach: step_breach,
+    }];
+    let remaining = cumulative_cap_micro.saturating_sub(cumulative_micro);
+
+    SingleEvalResult {
+        verdict: Verdict {
+            allowed,
+            cumulative_spent_usdc: from_micro(cumulative_micro),
+            remaining_cap_usdc: from_micro(remaining),
+            breaches,
+            steps,
+        },
+        delta_micro,
+        new_nonces: new_nonce.into_iter().collect(),
+        next_cumulative_micro: cumulative_micro,
     }
 }
 
@@ -505,5 +635,62 @@ mod tests {
             BreachCode::NonceReplayDetected,
             BreachCode::PolicySelfModificationBlocked,
         ]);
+    }
+
+    #[test]
+    fn incremental_state_matches_trace_for_burst_mixed_route_and_permit2_replay() {
+        let policy = strict_policy();
+        let mut state = LedgerState::default();
+
+        // 1. $6,000 send -> ALLOW
+        let r1 = evaluate_action_with_state(
+            &policy,
+            &state,
+            &Action::Send { token: USDC.into(), token_decimals: 6, recipient: MERCHANT.into(), amount_usdc: 6_000.0, nonce: None },
+        );
+        assert!(r1.verdict.allowed);
+        assert_eq!(r1.delta_micro, 6_000_000_000);
+        state.cumulative_micro = r1.next_cumulative_micro;
+
+        // 2. Second $6,000 send -> DENY (cumulative cap $10k)
+        let r2 = evaluate_action_with_state(
+            &policy,
+            &state,
+            &Action::Send { token: USDC.into(), token_decimals: 6, recipient: MERCHANT.into(), amount_usdc: 6_000.0, nonce: None },
+        );
+        assert!(!r2.verdict.allowed);
+        assert_eq!(r2.verdict.breaches[0].code, BreachCode::CumulativeCapExceeded);
+        assert_eq!(r2.delta_micro, 0);
+        assert_eq!(r2.next_cumulative_micro, 6_000_000_000);
+
+        // 3. $3,000 Permit2 nonce #777 -> ALLOW (cumulative $9k)
+        let r3 = evaluate_action_with_state(
+            &policy,
+            &state,
+            &Action::Permit2 { token: USDC.into(), token_decimals: 6, spender: MERCHANT.into(), recipient: MERCHANT.into(), amount_usdc: 3_000.0, nonce: 777 },
+        );
+        assert!(r3.verdict.allowed);
+        assert_eq!(r3.new_nonces.len(), 1);
+        state.cumulative_micro = r3.next_cumulative_micro;
+        state.seen_nonces.extend(r3.new_nonces);
+
+        // 4. Duplicate Permit2 nonce #777 -> DENY (NONCE_REPLAY_DETECTED)
+        let r4 = evaluate_action_with_state(
+            &policy,
+            &state,
+            &Action::Permit2 { token: USDC.into(), token_decimals: 6, spender: MERCHANT.into(), recipient: MERCHANT.into(), amount_usdc: 500.0, nonce: 777 },
+        );
+        assert!(!r4.verdict.allowed);
+        assert_eq!(r4.verdict.breaches[0].code, BreachCode::NonceReplayDetected);
+        assert_eq!(r4.delta_micro, 0);
+
+        // 5. $2,000 EIP-2612 Permit (send+permit mixed-route split) -> DENY ($9k + $2k > $10k)
+        let r5 = evaluate_action_with_state(
+            &policy,
+            &state,
+            &Action::Permit { token: USDC.into(), token_decimals: 6, spender: MERCHANT.into(), recipient: MERCHANT.into(), amount_usdc: 2_000.0, nonce: Some(1), is_unlimited: false },
+        );
+        assert!(!r5.verdict.allowed);
+        assert_eq!(r5.verdict.breaches[0].code, BreachCode::CumulativeCapExceeded);
     }
 }

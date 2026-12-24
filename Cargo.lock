@@ -23,6 +23,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pog-gate-wasm"
+version = "1.0.0"
+dependencies = [
+ "pog-gate",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"

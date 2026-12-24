@@ -1,0 +1,14 @@
+[package]
+name = "pog-gate-wasm"
+version = "1.0.0"
+edition = "2021"
+description = "WASM target for the deterministic pog-gate Rust spending-policy engine (Cloudflare Workers / edge)"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pog-gate = { path = "../pog-gate" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
