@@ -23,6 +23,20 @@ Autonomous agent wallets keep failing the same class of policy-engine bugs:
 - `.github/workflows/pog-proof.yml` — Drop-in GitHub Actions CI template.
 - `reports/` — Generated `report.json` (with SHA-256 transcript digest), `report.md`, `scorecard.html`, and expiring SVG badges.
 
+## Install `@pog-proof/gate`
+
+Install the pre-built TypeScript middleware directly from GitHub Releases (tested on Node 20+, zero Rust build required):
+
+```bash
+npm install https://github.com/alsopgroup/pog-proof/releases/download/gate-v1.0.0/pog-proof-gate-1.0.0.tgz
+```
+
+Or call the hosted Pog Cloud REST API directly with zero SDK dependencies (see [pog.xyz/docs](https://pog.xyz/docs)):
+
+```bash
+curl -sS https://cloud.pog.xyz/v1/public-key
+```
+
 ## Quickstart (Local Anvil, Zero Keys)
 
 Prerequisites: Rust (`cargo`), Foundry (`forge`, `anvil`), Node.js 22+, and `pnpm`.
