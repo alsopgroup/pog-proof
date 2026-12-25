@@ -61,7 +61,7 @@ function encodeApprove(spender: `0x${string}`, rawAmount: bigint) {
   });
 }
 
-describe("@pog-proof/gate middleware", () => {
+describe("@pog-xyz/gate middleware", () => {
   it("forwards a valid ERC-20 transfer under per-tx and cumulative caps", async () => {
     const gate = createPogGate(makePolicy());
     let sendCalls = 0;

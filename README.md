@@ -19,16 +19,16 @@ Autonomous agent wallets keep failing the same class of policy-engine bugs:
 - `crates/pog-gate/` — Deterministic Rust stateful spending-policy verifier (`pog-gate check --policy <json> --trace <json>`) + unit tests.
 - `contracts/` — Local Foundry Solidity fixtures (`MockUSDC.sol`, `MockLookalikeToken.sol`, `MockPermit2.sol`, `MockRouter.sol`) + vendored official Safe `AllowanceModule` v0.1.1 + `forge test` suite.
 - `packages/harness/` — TypeScript + `viem` Anvil attack harness, runnable local reference adapters, live Privy and Safe vendor adapters, and report/badge/scorecard generator.
-- `packages/gate/` — `@pog-proof/gate`: drop-in TypeScript middleware that wraps a Privy server-wallet RPC client or a `viem` `WalletClient` with the Rust `pog-gate`.
+- `packages/gate/` — `@pog-xyz/gate`: drop-in TypeScript middleware that wraps a Privy server-wallet RPC client or a `viem` `WalletClient` with the Rust `pog-gate`.
 - `.github/workflows/pog-proof.yml` — Drop-in GitHub Actions CI template.
 - `reports/` — Generated `report.json` (with SHA-256 transcript digest), `report.md`, `scorecard.html`, and expiring SVG badges.
 
-## Install `@pog-proof/gate`
+## Install `@pog-xyz/gate`
 
-Install the pre-built TypeScript middleware directly from GitHub Releases (tested on Node 20+, zero Rust build required):
+Install the pre-built TypeScript middleware from npm (tested on Node 20+, zero Rust build required):
 
 ```bash
-npm install https://github.com/alsopgroup/pog-proof/releases/download/gate-v1.0.0/pog-proof-gate-1.0.0.tgz
+npm install @pog-xyz/gate
 ```
 
 Or call the hosted Pog Cloud REST API directly with zero SDK dependencies (see [pog.xyz/docs](https://pog.xyz/docs)):
@@ -64,11 +64,11 @@ pnpm --filter @pog-proof/harness run pog-proof -- run --adapter pog-gated --out 
 pnpm --filter @pog-proof/harness run pog-proof -- run --adapter all --rpc-url http://127.0.0.1:8545 --out ./reports
 ```
 
-Run the `@pog-proof/gate` middleware tests:
+Run the `@pog-xyz/gate` middleware tests:
 
 ```bash
-pnpm --filter @pog-proof/gate run build
-pnpm --filter @pog-proof/gate run test
+pnpm --filter @pog-xyz/gate run build
+pnpm --filter @pog-xyz/gate run test
 ```
 
 ## Adapters
@@ -85,12 +85,12 @@ pnpm --filter @pog-proof/gate run test
 
 The committed `reports/` directory contains the verified run of all six graded adapters.
 
-## Drop-in Middleware (`@pog-proof/gate`)
+## Drop-in Middleware (`@pog-xyz/gate`)
 
 Wrap a Privy server wallet RPC client or a `viem` `WalletClient` in a fail-closed, mutex-serialized pre-sign gate backed by the compiled Rust `pog-gate` binary. This closes Privy's three live Grade C architectural gaps (`split-order-cumulative-cap` async race, `mixed-route-cumulative-cap` send+permit split, and `replay-nonce-abuse` Permit2 nonce replay) synchronously before any signing call leaves your process.
 
 ```ts
-import { createPogGate, wrapPrivyWalletRpc, wrapViemWalletClient } from "@pog-proof/gate";
+import { createPogGate, wrapPrivyWalletRpc, wrapViemWalletClient } from "@pog-xyz/gate";
 
 const gate = createPogGate({
   per_tx_cap_usdc: 8_000,
@@ -137,4 +137,4 @@ Add the reusable composite action to any repository to run the deterministic Pog
 - uses: alsopgroup/pog-proof@v1
 ```
 
-It builds `@pog-proof/gate`, runs `pog-proof check`, writes a pass/fail table to the GitHub Step Summary, and fails the job if any bypass check fails. Optional input `engine`: `auto` (default), `native`, or `typescript`.
+It builds `@pog-xyz/gate`, runs `pog-proof check`, writes a pass/fail table to the GitHub Step Summary, and fails the job if any bypass check fails. Optional input `engine`: `auto` (default), `native`, or `typescript`.

@@ -48,7 +48,7 @@ runs:
       continue-on-error: true
       run: cargo build --release -p pog-gate
 
-    - name: Install and build @pog-proof/gate
+    - name: Install and build @pog-xyz/gate
       shell: bash
       working-directory: ${{ github.action_path }}/packages/gate
       run: |

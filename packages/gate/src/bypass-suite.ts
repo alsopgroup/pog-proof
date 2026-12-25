@@ -4,7 +4,7 @@
  * GitHub Action. Evaluates canonical Pog Proof attack traces with the
  * deterministic Rust pog-gate engine (native binary) and falls back to a
  * zero-dependency TypeScript port of the identical rules when the binary is
- * not available (e.g. an npm install of @pog-proof/gate outside the repo).
+ * not available (e.g. an npm install of @pog-xyz/gate outside the repo).
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

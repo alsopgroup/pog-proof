@@ -18,7 +18,7 @@ const strictPolicy: Policy = {
   expected_usdc_decimals: 6,
 };
 
-describe("@pog-proof/gate Pog Cloud transport", () => {
+describe("@pog-xyz/gate Pog Cloud transport", () => {
   it("fails closed on unreachable cloud endpoint when failClosed=true", async () => {
     const gate = createPogGate(strictPolicy, {
       cloudApiKey: "pog_beta_unreachable_test_key",

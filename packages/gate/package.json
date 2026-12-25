@@ -1,5 +1,5 @@
 {
-  "name": "@pog-proof/gate",
+  "name": "@pog-xyz/gate",
   "version": "1.1.0",
   "description": "Fail-closed synchronous TypeScript middleware for viem and Privy backed by the deterministic Rust pog-gate binary.",
   "type": "module",
