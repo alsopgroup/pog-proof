@@ -128,3 +128,13 @@ MIT. The vendored Safe `AllowanceModule` sources under `contracts/src/vendor/saf
 
 > **Point-in-time test against Suite v1.0.0 — not a warranty of funds.**
 > Pog Proof is an open developer conformance suite provided under the MIT License "as is", without warranty of any kind. Passing any subset of vectors does not guarantee an agent wallet cannot lose funds under other attack paths, model behaviors, or future SDK changes.
+
+## GitHub Action
+
+Add the reusable composite action to any repository to run the deterministic Pog Proof bypass suite in CI:
+
+```yaml
+- uses: alsopgroup/pog-proof@v1
+```
+
+It builds `@pog-proof/gate`, runs `pog-proof check`, writes a pass/fail table to the GitHub Step Summary, and fails the job if any bypass check fails. Optional input `engine`: `auto` (default), `native`, or `typescript`.

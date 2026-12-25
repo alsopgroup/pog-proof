@@ -1,0 +1,69 @@
+name: "Pog Proof"
+description: "Runs the deterministic Pog Proof agent-wallet bypass suite (split-order races, permit / Permit2 bypass, router hidden payouts, unlimited approvals, nonce replay) and fails the job if any check fails."
+author: "Pog (pog.xyz)"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  engine:
+    description: "Evaluation engine: auto (native Rust pog-gate if it builds, else the TypeScript port), native, or typescript."
+    required: false
+    default: "auto"
+  node-version:
+    description: "Node.js version used to run the suite."
+    required: false
+    default: "22"
+
+outputs:
+  passed:
+    description: "Number of bypass checks that passed."
+    value: ${{ steps.suite.outputs.passed }}
+  failed:
+    description: "Number of bypass checks that failed."
+    value: ${{ steps.suite.outputs.failed }}
+  total:
+    description: "Total number of bypass checks."
+    value: ${{ steps.suite.outputs.total }}
+  engine:
+    description: "Engine that evaluated the suite (rust-native or typescript)."
+    value: ${{ steps.suite.outputs.engine }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Setup Rust toolchain
+      if: ${{ inputs.engine != 'typescript' }}
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Build native Rust pog-gate engine
+      if: ${{ inputs.engine != 'typescript' }}
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      continue-on-error: true
+      run: cargo build --release -p pog-gate
+
+    - name: Install and build @pog-proof/gate
+      shell: bash
+      working-directory: ${{ github.action_path }}/packages/gate
+      run: |
+        npm install --no-audit --no-fund
+        npm run build
+
+    - name: Run deterministic bypass suite
+      id: suite
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        POG_ENGINE: ${{ inputs.engine }}
+      run: |
+        args=(check --summary "$GITHUB_STEP_SUMMARY" --github-output)
+        if [ "$POG_ENGINE" = "native" ] || [ "$POG_ENGINE" = "typescript" ]; then
+          args+=(--engine "$POG_ENGINE")
+        fi
+        node packages/gate/dist/cli.js "${args[@]}"

@@ -72,3 +72,53 @@ await safeWallet.writeContract({
 1. `options.binaryPath`
 2. `process.env.POG_GATE_BIN`
 3. Auto-discovered `target/release/pog-gate` (or `target/debug/pog-gate`) walking up from `process.cwd()` and the package directory.
+
+## Pog Cloud drop-in wrappers (v1.1.0)
+
+`guardToolCall` evaluates any agent tool call against Pog Cloud before it executes. It resolves with the full response (including the signed Ed25519 receipt) on `ALLOW`, and throws `PogDeniedError` on `DENY` / `THREAT_FEED_MATCH`. If Pog Cloud is unreachable, times out, or returns 5xx, it fails closed with `reasonCode: "POG_UNREACHABLE_FAIL_CLOSED"` unless `failClosed: false`.
+
+```ts
+import { guardToolCall, PogDeniedError } from "@pog-proof/gate";
+
+try {
+  const decision = await guardToolCall({
+    apiKey: process.env.POG_API_KEY!,
+    chainId: 8453,
+    wallet: agentWalletAddress,
+    action: { kind: "send", token: usdc, token_decimals: 6, recipient: payee, amount_usdc: 250 },
+  });
+  console.log(decision.receipt?.signature);
+} catch (err) {
+  if (err instanceof PogDeniedError) console.error(err.reasonCode, err.threatMatch);
+  throw err;
+}
+```
+
+`withPogCloud` wraps a viem `WalletClient`. `sendTransaction`, `signTransaction`, `writeContract` (including ERC-20 `approve` / `transfer` calldata), and `signTypedData` are evaluated by Pog Cloud before the underlying client signs or broadcasts. Every other method passes through untouched.
+
+```ts
+import { withPogCloud } from "@pog-proof/gate";
+
+const safeWallet = withPogCloud(walletClient, { apiKey: process.env.POG_API_KEY!, chainId: 8453 });
+await safeWallet.sendTransaction({ to: usdc, data: transferCalldata });
+```
+
+The wallet defaults to `walletClient.account.address` and the chain to `walletClient.chain.id`. Pass `wallet` / `chainId` to override. A policy must exist for that wallet on Pog Cloud (`PUT /v1/policies/:chainId/:wallet`).
+
+## CLI
+
+```bash
+# Verify a Pog Cloud Ed25519 receipt against the live issuer key (or --public-key <hex>)
+npx pog-proof verify receipt.json
+
+# Run the deterministic local bypass suite (exit 1 on any failure)
+npx pog-proof check
+```
+
+## GitHub Action
+
+```yaml
+- uses: alsopgroup/pog-proof@v1
+```
+
+Runs the deterministic bypass suite in CI, writes a pass/fail table to the job summary, and fails the job if any check fails.
