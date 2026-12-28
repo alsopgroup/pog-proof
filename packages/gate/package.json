@@ -1,7 +1,7 @@
 {
   "name": "@pog-xyz/gate",
-  "version": "1.1.0",
-  "description": "Fail-closed synchronous TypeScript middleware for viem and Privy backed by the deterministic Rust pog-gate binary.",
+  "version": "1.2.0",
+  "description": "Fail-closed pre-execution policy gate for autonomous agent wallets and Stripe / card / API money actions, with Pog Cloud Ed25519-signed receipts and the deterministic Rust pog-gate binary.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -18,7 +18,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test test/gate.test.ts test/cloud.test.ts test/cloud-guard.test.ts test/cli.test.ts"
+    "test": "node --import tsx --test test/gate.test.ts test/cloud.test.ts test/cloud-guard.test.ts test/cli.test.ts test/rails.test.ts"
   },
   "dependencies": {
     "viem": "^2.21.0"
@@ -34,8 +34,10 @@
     "ai-agents",
     "wallet-security",
     "viem",
-    "privy",
-    "policy-engine"
+    "policy-engine",
+    "stripe",
+    "policy-gate",
+    "audit-receipts"
   ],
   "license": "MIT",
   "bin": {

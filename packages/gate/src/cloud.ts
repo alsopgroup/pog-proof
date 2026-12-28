@@ -49,6 +49,8 @@ export class PogDeniedError extends Error {
   public readonly threatMatch: PogThreatMatch | null;
   public readonly statusCode: number | null;
   public readonly response: PogEvaluateResponse | null;
+  /** Breach codes from the signed receipt (populated by guardStripeAction denials; empty otherwise). */
+  public breachCodes: string[];
 
   constructor(details: PogDeniedErrorDetails) {
     super(`[pog-cloud:${details.reasonCode}] ${details.message}`);
@@ -59,6 +61,8 @@ export class PogDeniedError extends Error {
     this.threatMatch = details.threatMatch ?? null;
     this.statusCode = details.statusCode ?? null;
     this.response = details.response ?? null;
+    const fromReceipt = details.receipt?.payload?.breachCodes;
+    this.breachCodes = Array.isArray(fromReceipt) ? fromReceipt.map(String) : [];
     Object.setPrototypeOf(this, new.target.prototype);
   }
 }

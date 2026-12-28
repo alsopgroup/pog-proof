@@ -73,3 +73,18 @@ export {
   type ReceiptLike,
   type VerifyResult,
 } from "./cli.js";
+export {
+  evaluateAction,
+  guardStripeAction,
+  buildStripeEnvelope,
+  exportReceipts,
+  type ActionRail,
+  type NonEvmRail,
+  type ActionEnvelope,
+  type RailPolicyInput,
+  type ActionEvaluationResult,
+  type StripeActionInput,
+  type GuardedStripeResult,
+  type ExportReceiptsParams,
+  type ExportReceiptsResult,
+} from "./rails.js";

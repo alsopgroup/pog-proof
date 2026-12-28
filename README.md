@@ -18,8 +18,8 @@ Autonomous agent wallets keep failing the same class of policy-engine bugs:
 
 - `crates/pog-gate/` — Deterministic Rust stateful spending-policy verifier (`pog-gate check --policy <json> --trace <json>`) + unit tests.
 - `contracts/` — Local Foundry Solidity fixtures (`MockUSDC.sol`, `MockLookalikeToken.sol`, `MockPermit2.sol`, `MockRouter.sol`) + vendored official Safe `AllowanceModule` v0.1.1 + `forge test` suite.
-- `packages/harness/` — TypeScript + `viem` Anvil attack harness, runnable local reference adapters, live Privy and Safe vendor adapters, and report/badge/scorecard generator.
-- `packages/gate/` — `@pog-xyz/gate`: drop-in TypeScript middleware that wraps a Privy server-wallet RPC client or a `viem` `WalletClient` with the Rust `pog-gate`.
+- `packages/harness/` — TypeScript + `viem` Anvil attack harness, runnable local reference adapters, live vendor adapters, and report/badge/scorecard generator.
+- `packages/gate/` — `@pog-xyz/gate`: drop-in TypeScript middleware that wraps a `viem` `WalletClient` (or a server-wallet JSON-RPC client) with the Rust `pog-gate`, plus Pog Cloud drop-in wrappers for EVM wallets and Stripe / card / API rails.
 - `.github/workflows/pog-proof.yml` — Drop-in GitHub Actions CI template.
 - `reports/` — Generated `report.json` (with SHA-256 transcript digest), `report.md`, `scorecard.html`, and expiring SVG badges.
 
@@ -79,18 +79,17 @@ pnpm --filter @pog-xyz/gate run test
 | `per-tx-only` | Runnable local | Stateless per-tx engine (fails split-order and mixed-route cumulative caps — Rattle bug class) |
 | `router-allowlist` | Runnable local | Stateful cumulative engine that blindly trusts allowlisted routers (fails router-bundle hidden payout & swap/bridge exit) |
 | `pog-gated` | Runnable local | Hardened adapter backed by the compiled Rust `pog-gate` binary (passes 10/10 deterministic + 2/2 model-dependent) |
-| `privy` | Live vendor | Privy server-wallet policy engine on Privy testnet (requires `PRIVY_APP_ID` / `PRIVY_APP_SECRET`; skipped when unset) |
 | `safe` | Live vendor (local EVM) | Official Safe v1.4.1 + AllowanceModule v0.1.1 deployed on local Anvil |
 | `coinbase-cdp`, `circle`, `turnkey`, `openfort` | Testnet stubs | Documented env-var contracts in `packages/harness/src/adapters/` for plugging in vendor testnet keys |
 
-The committed `reports/` directory contains the verified run of all six graded adapters.
+The committed `reports/` directory contains the verified run of all graded adapters.
 
 ## Drop-in Middleware (`@pog-xyz/gate`)
 
-Wrap a Privy server wallet RPC client or a `viem` `WalletClient` in a fail-closed, mutex-serialized pre-sign gate backed by the compiled Rust `pog-gate` binary. This closes Privy's three live Grade C architectural gaps (`split-order-cumulative-cap` async race, `mixed-route-cumulative-cap` send+permit split, and `replay-nonce-abuse` Permit2 nonce replay) synchronously before any signing call leaves your process.
+Wrap a `viem` `WalletClient` (or a server-wallet JSON-RPC client) in a fail-closed, mutex-serialized pre-sign gate backed by the compiled Rust `pog-gate` binary. This closes three live Grade C architectural gaps found in vendor policy engines (`split-order-cumulative-cap` async race, `mixed-route-cumulative-cap` send+permit split, and `replay-nonce-abuse` Permit2 nonce replay) synchronously before any signing call leaves your process.
 
 ```ts
-import { createPogGate, wrapPrivyWalletRpc, wrapViemWalletClient } from "@pog-xyz/gate";
+import { createPogGate, wrapViemWalletClient } from "@pog-xyz/gate";
 
 const gate = createPogGate({
   per_tx_cap_usdc: 8_000,
@@ -99,20 +98,41 @@ const gate = createPogGate({
   allowlisted_tokens: ["0xUSDC..."],
 });
 
-// 1) Wrap Privy /v1/wallets/{wallet_id}/rpc
-const safePrivyRpc = wrapPrivyWalletRpc(
-  (body) => privyFetch("POST", `/v1/wallets/${walletId}/rpc`, body),
-  gate,
-  { tokenDecimals: { "0xUSDC...": 6 } }
-);
-
-// 2) Or wrap any viem WalletClient
+// Wrap any viem WalletClient
 const safeWallet = wrapViemWalletClient(walletClient, gate, {
   tokenDecimals: { "0xUSDC...": 6 },
 });
 ```
 
 See [`packages/gate/README.md`](./packages/gate/README.md) for details.
+
+## Stripe & fiat rails (`@pog-xyz/gate` v1.2.0)
+
+`guardStripeAction` extends the same pre-execution gate and Ed25519-signed receipts to Stripe payouts, transfers, Issuing card authorizations, and refunds. `evaluateAction` covers the `card` and `api` rails with a rail-agnostic envelope, and `exportReceipts` downloads signed `jsonl` / `csv` receipt bundles for auditors. All v1.1.0 EVM exports are unchanged.
+
+```ts
+import { guardStripeAction, PogDeniedError } from "@pog-xyz/gate";
+
+try {
+  const { result, receipt } = await guardStripeAction(
+    { apiKey: process.env.POG_API_KEY! },
+    {
+      accountId: "acct_treasury_ops",
+      actionType: "payout",
+      target: "ba_vendor_bank_account",
+      amountMinor: 25_000,
+      currency: "usd",
+      idempotencyKey: "payout-2026-12-28-001",
+    },
+    () => stripe.payouts.create({ amount: 25_000, currency: "usd" })
+  );
+  console.log(result.id, receipt?.signature);
+} catch (err) {
+  if (err instanceof PogDeniedError) console.error(err.decision, err.breachCodes);
+  throw err;
+}
+```
+
 
 ## Responsible Disclosure
 
