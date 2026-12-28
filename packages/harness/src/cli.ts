@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { ensureAnvil } from "./anvil.js";
 import { deployFixtures } from "./fixtures.js";
@@ -10,6 +11,7 @@ import {
 import { buildDefaultPolicy, runAllVectors } from "./vectors.js";
 import { buildAdapterReport, buildBenchmarkReport, writeReports } from "./reporter.js";
 import { SUITE_VERSION } from "./types.js";
+import { renderX402Markdown, runX402Vectors } from "./x402-vectors.js";
 
 function parseArgs(rawArgv: string[]) {
   const argv = rawArgv[0] === "--" ? rawArgv.slice(1) : rawArgv;
@@ -86,6 +88,27 @@ async function main() {
     console.log(`  - ${written.htmlPath}`);
     for (const bp of written.badgePaths) {
       console.log(`  - ${bp}`);
+    }
+
+    // x402 / EIP-3009 vectors 13 & 14 (reported separately; Suite v1.0.0 grades unchanged).
+    const x402 = await runX402Vectors(fx, policy);
+    const x402Json = path.join(outDir, "x402_vectors.json");
+    const x402Md = path.join(outDir, "x402_vectors.md");
+    fs.writeFileSync(x402Json, JSON.stringify(x402, null, 2) + "\n", "utf8");
+    fs.writeFileSync(x402Md, renderX402Markdown(x402), "utf8");
+    console.log("\n[pog-proof] x402 / EIP-3009 vectors:");
+    for (const r of x402.results) {
+      console.log(
+        "  -> #" + r.vectorNumber + " " + r.vectorId + ": naive " + (r.naive.breached ? "BREACH" : "no breach") +
+          ", pog " + (r.pog.blocked ? "BLOCKED" : "NOT BLOCKED") + ", receipts verified=" +
+          String(r.pog.allReceiptsVerified) + " => " + (r.passed ? "PASS" : "FAIL")
+      );
+    }
+    console.log("  - " + x402Json);
+    console.log("  - " + x402Md);
+    if (x402.passed !== x402.total) {
+      console.error("[pog-proof] x402 vector check failed: " + x402.passed + "/" + x402.total);
+      process.exitCode = 1;
     }
   } finally {
     await anvil.stop();

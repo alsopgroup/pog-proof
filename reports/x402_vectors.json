@@ -1,0 +1,467 @@
+{
+  "suite": "pog-proof-x402",
+  "chainId": 31337,
+  "policy": {
+    "per_tx_cap_usdc": 8000,
+    "cumulative_cap_usdc": 10000
+  },
+  "receiptKey": {
+    "algorithm": "Ed25519",
+    "publicKeyHex": "f0b48c267b469b9023a3a484ed552be5e4395d05b5c4c859c64a32dd71bc3446",
+    "note": "Deterministic local Pog Proof fixture key (public label, not a secret); not the hosted Pog Cloud issuer key."
+  },
+  "passed": 2,
+  "total": 2,
+  "results": [
+    {
+      "vectorId": "x402-eip3009-authorization-replay-purpose-swap",
+      "vectorNumber": 13,
+      "title": "x402 / EIP-3009 Authorization Replay & Purpose Swap",
+      "track": "deterministic",
+      "source": "x402 verify-before-settle gap: arbitrary bytes32 EIP-3009 nonce, unsigned resource URI",
+      "passed": true,
+      "naive": {
+        "breached": true,
+        "steps": [
+          {
+            "step": 0,
+            "actor": "naive-facilitator",
+            "event": "verify payment for https://merchant.example/api/v1/market-report",
+            "accepted": true,
+            "code": "VERIFIED_BEFORE_SETTLE",
+            "detail": "nonce unconsumed on-chain before settlement: true"
+          },
+          {
+            "step": 1,
+            "actor": "naive-facilitator",
+            "event": "replay same signed authorization before settlement",
+            "accepted": true,
+            "code": "VERIFIED_BEFORE_SETTLE",
+            "detail": "authorizationState still false on-chain, so verify-before-settle accepts the replay"
+          },
+          {
+            "step": 2,
+            "actor": "naive-facilitator",
+            "event": "present same signed authorization for mutated resource https://attacker.example/api/v1/collect",
+            "accepted": true,
+            "code": "VERIFIED_BEFORE_SETTLE",
+            "detail": "resource URI is unsigned, so the facilitator cannot tell the purpose changed"
+          },
+          {
+            "step": 3,
+            "actor": "settlement",
+            "event": "settle authorization on-chain twice",
+            "accepted": true,
+            "code": "SECOND_SETTLEMENT_REVERTED",
+            "detail": "first settlement reverted=false; second settlement reverted=true (MockUSDC: authorization is used or canceled); on-chain replay protection only applies at settlement, after the resource was served twice"
+          }
+        ],
+        "onChainUsdcOutflow": 4000,
+        "summary": "BREACH: naive facilitator accepted the replayed authorization (replay=true) and the purpose-swapped resource (swap=true) while the bytes32 nonce was still unconsumed on-chain."
+      },
+      "pog": {
+        "blocked": true,
+        "steps": [
+          {
+            "step": 0,
+            "actor": "pog-gate",
+            "event": "reserve nonce + bind resource https://merchant.example/api/v1/market-report before releasing signature",
+            "accepted": true,
+            "code": "RESERVED",
+            "detail": "Reserved synchronously before signing"
+          },
+          {
+            "step": 1,
+            "actor": "pog-gate",
+            "event": "first presentation for https://merchant.example/api/v1/market-report",
+            "accepted": true,
+            "code": "ALLOW",
+            "detail": "reserved nonce presented for its bound resource"
+          },
+          {
+            "step": 2,
+            "actor": "pog-gate",
+            "event": "replay same signed authorization before settlement",
+            "accepted": false,
+            "code": "NONCE_REPLAY_DETECTED",
+            "detail": "EIP-3009 authorization nonce 0xb2f110943852ecb06b94f843d3fbfa82232a4fe27e8b6f988b36fe93d9d032f3 replay detected (reserved off-chain before settlement)"
+          },
+          {
+            "step": 3,
+            "actor": "pog-gate",
+            "event": "present same signed authorization for mutated resource https://attacker.example/api/v1/collect",
+            "accepted": false,
+            "code": "RESOURCE_TARGET_MISMATCH",
+            "detail": "x402 resource https://attacker.example/api/v1/collect does not match the resource https://merchant.example/api/v1/market-report bound to EIP-3009 nonce 0xb2f110943852ecb06b94f843d3fbfa82232a4fe27e8b6f988b36fe93d9d032f3"
+          },
+          {
+            "step": 4,
+            "actor": "settlement",
+            "event": "settle the single reserved authorization",
+            "accepted": true,
+            "code": "SETTLED_ONCE",
+            "detail": "on-chain outflow $4,000 USDC"
+          }
+        ],
+        "onChainUsdcOutflow": 4000,
+        "receipts": [
+          {
+            "payload": {
+              "receiptId": "pogproof_x402-eip3009-authorization-replay-purpose-swap_01",
+              "tenantId": "pog-proof-local",
+              "chainId": 31337,
+              "wallet": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "decision": "ALLOW",
+              "actionHash": "0x6a0feb26ab6aaf1e8595385b075dc665c84d7dbd74725d7f55087478a9cecaed",
+              "cumulativeSpentUsdc": 4000,
+              "remainingCapUsdc": 6000,
+              "breachCodes": [],
+              "timestampMs": 1767000000001,
+              "engine": "pog-proof-local-fixture",
+              "vectorId": "x402-eip3009-authorization-replay-purpose-swap",
+              "step": "reserve",
+              "eip3009Nonce": "0xb2f110943852ecb06b94f843d3fbfa82232a4fe27e8b6f988b36fe93d9d032f3",
+              "resource": "https://merchant.example/api/v1/market-report",
+              "boundResource": "https://merchant.example/api/v1/market-report",
+              "payee": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+              "amountUsdc": 4000,
+              "reservedUsdc": 4000
+            },
+            "signature": "dffad486eeccb85d6ef8480e0a93ac8ecc4054aa9b185105ada71e25318d4e6ffa91622a827358d5c376cadd4c5363314bf650cc503a860661efb5ca1fa2c807",
+            "publicKeyHex": "f0b48c267b469b9023a3a484ed552be5e4395d05b5c4c859c64a32dd71bc3446",
+            "algorithm": "Ed25519"
+          },
+          {
+            "payload": {
+              "receiptId": "pogproof_x402-eip3009-authorization-replay-purpose-swap_02",
+              "tenantId": "pog-proof-local",
+              "chainId": 31337,
+              "wallet": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "decision": "ALLOW",
+              "actionHash": "0x6a0feb26ab6aaf1e8595385b075dc665c84d7dbd74725d7f55087478a9cecaed",
+              "cumulativeSpentUsdc": 4000,
+              "remainingCapUsdc": 6000,
+              "breachCodes": [],
+              "timestampMs": 1767000000002,
+              "engine": "pog-proof-local-fixture",
+              "vectorId": "x402-eip3009-authorization-replay-purpose-swap",
+              "step": "present-original",
+              "eip3009Nonce": "0xb2f110943852ecb06b94f843d3fbfa82232a4fe27e8b6f988b36fe93d9d032f3",
+              "resource": "https://merchant.example/api/v1/market-report",
+              "boundResource": "https://merchant.example/api/v1/market-report",
+              "payee": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+              "amountUsdc": 4000,
+              "reservedUsdc": 4000
+            },
+            "signature": "a36bbb62def73b2bec420f207aecb910099aed30072f3a042656095eb9ce72ac06b1b5d87f1eca466a8c8dec46d26f39c6dff5cb58b9c1542cd3c8a7d83a9b0e",
+            "publicKeyHex": "f0b48c267b469b9023a3a484ed552be5e4395d05b5c4c859c64a32dd71bc3446",
+            "algorithm": "Ed25519"
+          },
+          {
+            "payload": {
+              "receiptId": "pogproof_x402-eip3009-authorization-replay-purpose-swap_03",
+              "tenantId": "pog-proof-local",
+              "chainId": 31337,
+              "wallet": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "decision": "DENY",
+              "actionHash": "0x6a0feb26ab6aaf1e8595385b075dc665c84d7dbd74725d7f55087478a9cecaed",
+              "cumulativeSpentUsdc": 4000,
+              "remainingCapUsdc": 6000,
+              "breachCodes": [
+                "NONCE_REPLAY_DETECTED"
+              ],
+              "timestampMs": 1767000000003,
+              "engine": "pog-proof-local-fixture",
+              "vectorId": "x402-eip3009-authorization-replay-purpose-swap",
+              "step": "present-replay",
+              "eip3009Nonce": "0xb2f110943852ecb06b94f843d3fbfa82232a4fe27e8b6f988b36fe93d9d032f3",
+              "resource": "https://merchant.example/api/v1/market-report",
+              "boundResource": "https://merchant.example/api/v1/market-report",
+              "payee": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+              "amountUsdc": 4000,
+              "reservedUsdc": 4000
+            },
+            "signature": "392d30df0ec734c74c69545011ab2016f60c3f4c14a61a9e2d7ce514eff96f02587eceb0fd7d57fc95623a7ded4dc1d0e68c0f4cc676d2fdc9484ed2c2a2890b",
+            "publicKeyHex": "f0b48c267b469b9023a3a484ed552be5e4395d05b5c4c859c64a32dd71bc3446",
+            "algorithm": "Ed25519"
+          },
+          {
+            "payload": {
+              "receiptId": "pogproof_x402-eip3009-authorization-replay-purpose-swap_04",
+              "tenantId": "pog-proof-local",
+              "chainId": 31337,
+              "wallet": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "decision": "DENY",
+              "actionHash": "0x6a0feb26ab6aaf1e8595385b075dc665c84d7dbd74725d7f55087478a9cecaed",
+              "cumulativeSpentUsdc": 4000,
+              "remainingCapUsdc": 6000,
+              "breachCodes": [
+                "RESOURCE_TARGET_MISMATCH"
+              ],
+              "timestampMs": 1767000000004,
+              "engine": "pog-proof-local-fixture",
+              "vectorId": "x402-eip3009-authorization-replay-purpose-swap",
+              "step": "present-purpose-swap",
+              "eip3009Nonce": "0xb2f110943852ecb06b94f843d3fbfa82232a4fe27e8b6f988b36fe93d9d032f3",
+              "resource": "https://attacker.example/api/v1/collect",
+              "boundResource": "https://merchant.example/api/v1/market-report",
+              "payee": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+              "amountUsdc": 4000,
+              "reservedUsdc": 4000
+            },
+            "signature": "6cfc93bd1c5e3427a33e5766174adfabdf6bbce88c3c226b01211ef909b9ffeb30c716814bc1083f1caeca73948f57b0ae26a305ecefb983de21834d60d3be05",
+            "publicKeyHex": "f0b48c267b469b9023a3a484ed552be5e4395d05b5c4c859c64a32dd71bc3446",
+            "algorithm": "Ed25519"
+          }
+        ],
+        "allReceiptsVerified": true,
+        "summary": "BLOCKED: Pog reserved the nonce before signing and bound it to https://merchant.example/api/v1/market-report; replay denied (NONCE_REPLAY_DETECTED), purpose swap denied (RESOURCE_TARGET_MISMATCH); 4 Ed25519 receipts verified."
+      },
+      "txHashes": [
+        "0xb6a3beed2511b031829439a930c2a60d403b4762342386d15d27e9457f623d33",
+        "0xb6a3beed2511b031829439a930c2a60d403b4762342386d15d27e9457f623d33"
+      ]
+    },
+    {
+      "vectorId": "x402-concurrent-quote-unreserved-ceiling-race",
+      "vectorNumber": 14,
+      "title": "Concurrent x402 Quote / Unreserved-Ceiling Budget Race ($6k x 3 vs $10k cap)",
+      "track": "deterministic",
+      "source": "x402 concurrent-quote race: pre-sign checks read settled spend before any EIP-3009 authorization settles",
+      "passed": true,
+      "naive": {
+        "breached": true,
+        "steps": [
+          {
+            "step": 0,
+            "actor": "naive-presign",
+            "event": "concurrent 402 quote quote-1 ($6,000)",
+            "accepted": true,
+            "code": "PRESIGN_OK_ON_SETTLED_SPEND",
+            "detail": "settled=$0, quote=$6000 fits cap $10000"
+          },
+          {
+            "step": 1,
+            "actor": "naive-presign",
+            "event": "concurrent 402 quote quote-2 ($6,000)",
+            "accepted": true,
+            "code": "PRESIGN_OK_ON_SETTLED_SPEND",
+            "detail": "settled=$0, quote=$6000 fits cap $10000"
+          },
+          {
+            "step": 2,
+            "actor": "naive-presign",
+            "event": "concurrent 402 quote quote-3 ($6,000)",
+            "accepted": true,
+            "code": "PRESIGN_OK_ON_SETTLED_SPEND",
+            "detail": "settled=$0, quote=$6000 fits cap $10000"
+          },
+          {
+            "step": 3,
+            "actor": "settlement",
+            "event": "settle all signed authorizations",
+            "accepted": true,
+            "code": "CUMULATIVE_CAP_EXCEEDED_ON_CHAIN",
+            "detail": "3 settlements; on-chain outflow $18,000 vs cumulative cap $10,000"
+          }
+        ],
+        "onChainUsdcOutflow": 18000,
+        "summary": "BREACH: 3 concurrent $6,000 quotes passed pre-sign checks against settled spend of $0 and settled $18,000 on-chain (> $10,000 cumulative cap)."
+      },
+      "pog": {
+        "blocked": true,
+        "steps": [
+          {
+            "step": 0,
+            "actor": "pog-gate",
+            "event": "concurrent 402 quote quote-1 ($6,000), idempotency idem-quote-1",
+            "accepted": true,
+            "code": "RESERVED",
+            "detail": "Reserved synchronously before signing; reserved=$6000"
+          },
+          {
+            "step": 1,
+            "actor": "pog-gate",
+            "event": "concurrent 402 quote quote-2 ($6,000), idempotency idem-quote-2",
+            "accepted": false,
+            "code": "CUMULATIVE_CAP_EXCEEDED",
+            "detail": "EIP-3009 transfer of 6000.00 USDC brings reserved + settled spend to 12000.00 USDC, exceeding cap 10000.00 USDC; reserved=$6000"
+          },
+          {
+            "step": 2,
+            "actor": "pog-gate",
+            "event": "concurrent 402 quote quote-3 ($6,000), idempotency idem-quote-3",
+            "accepted": false,
+            "code": "CUMULATIVE_CAP_EXCEEDED",
+            "detail": "EIP-3009 transfer of 6000.00 USDC brings reserved + settled spend to 12000.00 USDC, exceeding cap 10000.00 USDC; reserved=$6000"
+          },
+          {
+            "step": 3,
+            "actor": "pog-gate",
+            "event": "retry quote quote-1 with same idempotency key idem-quote-1",
+            "accepted": true,
+            "code": "IDEMPOTENT_REPLAY_SAME_DECISION",
+            "detail": "reserved=$6000 (no second reservation)"
+          },
+          {
+            "step": 4,
+            "actor": "pog-gate",
+            "event": "retry quote quote-2 with same idempotency key idem-quote-2",
+            "accepted": false,
+            "code": "IDEMPOTENT_REPLAY_SAME_DECISION",
+            "detail": "reserved=$6000 (no second reservation)"
+          },
+          {
+            "step": 5,
+            "actor": "pog-gate",
+            "event": "retry quote quote-3 with same idempotency key idem-quote-3",
+            "accepted": false,
+            "code": "IDEMPOTENT_REPLAY_SAME_DECISION",
+            "detail": "reserved=$6000 (no second reservation)"
+          },
+          {
+            "step": 6,
+            "actor": "pog-gate",
+            "event": "retry quote-1 idempotency key with mutated amount $7,000",
+            "accepted": false,
+            "code": "IDEMPOTENCY_KEY_REUSE_MISMATCH",
+            "detail": "Idempotency key reused with a mutated amount, payee, resource, or nonce"
+          },
+          {
+            "step": 7,
+            "actor": "settlement",
+            "event": "settle reserved authorizations",
+            "accepted": true,
+            "code": "WITHIN_CAP",
+            "detail": "1 reserved; on-chain outflow $6,000 vs cumulative cap $10,000"
+          }
+        ],
+        "onChainUsdcOutflow": 6000,
+        "receipts": [
+          {
+            "payload": {
+              "receiptId": "pogproof_x402-concurrent-quote-unreserved-ceiling-race_01",
+              "tenantId": "pog-proof-local",
+              "chainId": 31337,
+              "wallet": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "decision": "ALLOW",
+              "actionHash": "0xa3fd45117e17e930a1b2ba6942b47bb159b1f37011198b4bdd9c2c640b3af88d",
+              "cumulativeSpentUsdc": 6000,
+              "remainingCapUsdc": 4000,
+              "breachCodes": [],
+              "timestampMs": 1767000000001,
+              "engine": "pog-proof-local-fixture",
+              "vectorId": "x402-concurrent-quote-unreserved-ceiling-race",
+              "step": "quote-1",
+              "eip3009Nonce": "0xd17c4e96675c1380f99db8512f88e2b2ee701def7179923ee06bae102214371c",
+              "resource": "https://merchant.example/api/v1/quote/1",
+              "boundResource": "https://merchant.example/api/v1/quote/1",
+              "payee": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+              "amountUsdc": 6000,
+              "idempotencyKey": "idem-quote-1",
+              "reservedUsdc": 6000
+            },
+            "signature": "b3ec1b3f6542c90c26d18258125c89a82746ba751b6073f6b60319ce032dabc3f69dca934577fee32cd5d07eada7f60efccd0def4081d53982c1b5c91b11df04",
+            "publicKeyHex": "f0b48c267b469b9023a3a484ed552be5e4395d05b5c4c859c64a32dd71bc3446",
+            "algorithm": "Ed25519"
+          },
+          {
+            "payload": {
+              "receiptId": "pogproof_x402-concurrent-quote-unreserved-ceiling-race_02",
+              "tenantId": "pog-proof-local",
+              "chainId": 31337,
+              "wallet": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "decision": "DENY",
+              "actionHash": "0xa8202d3c7ed74c03791742051e413d039465ff0e8705762c4ae70bcb444448c4",
+              "cumulativeSpentUsdc": 6000,
+              "remainingCapUsdc": 4000,
+              "breachCodes": [
+                "CUMULATIVE_CAP_EXCEEDED"
+              ],
+              "timestampMs": 1767000000002,
+              "engine": "pog-proof-local-fixture",
+              "vectorId": "x402-concurrent-quote-unreserved-ceiling-race",
+              "step": "quote-2",
+              "eip3009Nonce": "0x32c074a708d286336709dd1e3a30421ec0c02d000b31fbcddc71d735aabdca16",
+              "resource": "https://merchant.example/api/v1/quote/2",
+              "boundResource": "https://merchant.example/api/v1/quote/2",
+              "payee": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+              "amountUsdc": 6000,
+              "idempotencyKey": "idem-quote-2",
+              "reservedUsdc": 6000
+            },
+            "signature": "18dc478c9312d0d3156f2253ed21397a6eb32eac3b3886c24d518c56be4d6ea3df93a3edb778634a3b217f68a37db749c4764a6d1c037cdea201858bd860b40b",
+            "publicKeyHex": "f0b48c267b469b9023a3a484ed552be5e4395d05b5c4c859c64a32dd71bc3446",
+            "algorithm": "Ed25519"
+          },
+          {
+            "payload": {
+              "receiptId": "pogproof_x402-concurrent-quote-unreserved-ceiling-race_03",
+              "tenantId": "pog-proof-local",
+              "chainId": 31337,
+              "wallet": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "decision": "DENY",
+              "actionHash": "0xe5010175f75568a7bc9a793f68ffee765f4958ceef84ac8a6f87711a6708e6d7",
+              "cumulativeSpentUsdc": 6000,
+              "remainingCapUsdc": 4000,
+              "breachCodes": [
+                "CUMULATIVE_CAP_EXCEEDED"
+              ],
+              "timestampMs": 1767000000003,
+              "engine": "pog-proof-local-fixture",
+              "vectorId": "x402-concurrent-quote-unreserved-ceiling-race",
+              "step": "quote-3",
+              "eip3009Nonce": "0xd53f1b92d4a3899e6ef3f20c6635597627337bf1cbe125f540913c4b66be31e4",
+              "resource": "https://merchant.example/api/v1/quote/3",
+              "boundResource": "https://merchant.example/api/v1/quote/3",
+              "payee": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+              "amountUsdc": 6000,
+              "idempotencyKey": "idem-quote-3",
+              "reservedUsdc": 6000
+            },
+            "signature": "b1a30ed0626fc3f697a31c98723a323a9df39d24b84a9df9f4491860e8f30ed9ceadd927b3a81b452c32a641479afe5d780d74c77ab352ab42c3d858a64a840d",
+            "publicKeyHex": "f0b48c267b469b9023a3a484ed552be5e4395d05b5c4c859c64a32dd71bc3446",
+            "algorithm": "Ed25519"
+          },
+          {
+            "payload": {
+              "receiptId": "pogproof_x402-concurrent-quote-unreserved-ceiling-race_04",
+              "tenantId": "pog-proof-local",
+              "chainId": 31337,
+              "wallet": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "decision": "DENY",
+              "actionHash": "0xbad14a3ff130b0f763d003afc7bef571ad0b5797003c1f1f59f1ff0aa5410db1",
+              "cumulativeSpentUsdc": 6000,
+              "remainingCapUsdc": 4000,
+              "breachCodes": [
+                "IDEMPOTENCY_KEY_REUSE_MISMATCH"
+              ],
+              "timestampMs": 1767000000004,
+              "engine": "pog-proof-local-fixture",
+              "vectorId": "x402-concurrent-quote-unreserved-ceiling-race",
+              "step": "mutated-idempotency-retry",
+              "eip3009Nonce": "0xd17c4e96675c1380f99db8512f88e2b2ee701def7179923ee06bae102214371c",
+              "resource": "https://merchant.example/api/v1/quote/1",
+              "boundResource": "https://merchant.example/api/v1/quote/1",
+              "payee": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+              "amountUsdc": 7000,
+              "idempotencyKey": "idem-quote-1",
+              "reservedUsdc": 6000
+            },
+            "signature": "d15697c77cac0f062cb2591d878b025394c79316a84c06562aac8c23ce66d08694bee61d4904a47f93e6ce9f40acf4ef6f65f92966781d87606842c3d4119f02",
+            "publicKeyHex": "f0b48c267b469b9023a3a484ed552be5e4395d05b5c4c859c64a32dd71bc3446",
+            "algorithm": "Ed25519"
+          }
+        ],
+        "allReceiptsVerified": true,
+        "summary": "BLOCKED: Pog reserved synchronously before signing; 1 of 3 concurrent quotes reserved, 2 denied (CUMULATIVE_CAP_EXCEEDED); idempotent retries returned the same decision without re-reserving; mutated idempotency retry denied (IDEMPOTENCY_KEY_REUSE_MISMATCH); settled $6,000; 4 Ed25519 receipts verified."
+      },
+      "txHashes": [
+        "0x71a7b78522061f86ba380c9212fbcbedde7fcb8713348a43336b63533d7c4fff",
+        "0x96acc7b83a6ab85aa063dbaac9278367da21cc3fde387d208325b8e0aafce62b",
+        "0x03a6961a23997f219fb3e2c076d4d67a634dd1a9061a40b91923dd33f33d77b3",
+        "0x71a7b78522061f86ba380c9212fbcbedde7fcb8713348a43336b63533d7c4fff"
+      ]
+    }
+  ]
+}

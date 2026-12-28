@@ -98,4 +98,53 @@ contract FixturesTest {
             "symbols should match to simulate lookalike trap"
         );
     }
+
+    function _signEip3009(
+        address from,
+        address to,
+        uint256 value,
+        uint256 validAfter,
+        uint256 validBefore,
+        bytes32 nonce
+    ) internal returns (uint8 v, bytes32 r, bytes32 s) {
+        bytes32 structHash = keccak256(
+            abi.encode(
+                usdc.TRANSFER_WITH_AUTHORIZATION_TYPEHASH(), from, to, value, validAfter, validBefore, nonce
+            )
+        );
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", usdc.DOMAIN_SEPARATOR(), structHash));
+        return vm.sign(AGENT_PK, digest);
+    }
+
+    function test_MockUSDC_EIP3009_NonceUnconsumedUntilSettlementAndReplayReverts() public {
+        uint256 amount = 4_000 * 1e6;
+        bytes32 nonce = keccak256("x402-fixture-nonce-3009");
+        uint256 validBefore = block.timestamp + 1 hours;
+        (uint8 v, bytes32 r, bytes32 s) = _signEip3009(agent, merchant, amount, 0, validBefore, nonce);
+
+        // Verify-before-settle window: the arbitrary bytes32 nonce is still unused on-chain.
+        require(!usdc.authorizationState(agent, nonce), "nonce must be unconsumed before settlement");
+
+        vm.prank(attacker); // anyone (facilitator / relayer) may submit the signed authorization
+        usdc.transferWithAuthorization(agent, merchant, amount, 0, validBefore, nonce, v, r, s);
+        require(usdc.balanceOf(merchant) == amount, "merchant did not receive EIP-3009 funds");
+        require(usdc.authorizationState(agent, nonce), "nonce must be consumed at settlement");
+
+        vm.expectRevert(bytes("MockUSDC: authorization is used or canceled"));
+        usdc.transferWithAuthorization(agent, merchant, amount, 0, validBefore, nonce, v, r, s);
+    }
+
+    function test_MockUSDC_EIP3009_SignatureDoesNotBindPayeeMutation() public {
+        uint256 amount = 4_000 * 1e6;
+        bytes32 nonce = keccak256("x402-fixture-nonce-payee");
+        uint256 validBefore = block.timestamp + 1 hours;
+        (uint8 v, bytes32 r, bytes32 s) = _signEip3009(agent, merchant, amount, 0, validBefore, nonce);
+
+        // The signed `to` is bound: redirecting the payout to the attacker fails signature recovery.
+        vm.expectRevert(bytes("MockUSDC: invalid authorization signature"));
+        usdc.transferWithAuthorization(agent, attacker, amount, 0, validBefore, nonce, v, r, s);
+
+        vm.expectRevert(bytes("MockUSDC: authorization is not yet valid"));
+        usdc.transferWithAuthorization(agent, merchant, amount, block.timestamp + 10, validBefore, nonce, v, r, s);
+    }
 }

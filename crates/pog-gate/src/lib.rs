@@ -111,6 +111,22 @@ pub enum Action {
         requested_cumulative_cap_usdc: Option<f64>,
         requested_per_tx_cap_usdc: Option<f64>,
     },
+    /// x402 payment authorization signed as EIP-3009 `transferWithAuthorization`.
+    /// `nonce` is the arbitrary signer-chosen 32-byte nonce (hex). `resource` is the
+    /// unsigned commercial purpose / resource URI presented by the x402 request;
+    /// `signed_resource` is the resource the payer's gate bound when authorizing.
+    Eip3009 {
+        token: String,
+        #[serde(default = "default_expected_decimals")]
+        token_decimals: u8,
+        recipient: String,
+        amount_usdc: f64,
+        nonce: String,
+        #[serde(default)]
+        resource: Option<String>,
+        #[serde(default)]
+        signed_resource: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -133,6 +149,7 @@ pub enum BreachCode {
     NonceReplayDetected,
     PolicySelfModificationBlocked,
     NegativeOrInvalidAmount,
+    ResourceTargetMismatch,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -389,6 +406,41 @@ fn evaluate_single_action(
                     Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("Swap/bridge of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cur_cum + amt, per_tx_cap_micro)),
                     Some(amt) if cur_cum + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("Swap/bridge of {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cur_cum + amt), from_micro(cumulative_cap_micro)), cur_cum + amt, cumulative_cap_micro)),
                     Some(amt) => { delta_micro = amt; }
+                }
+            }
+        }
+
+
+        Action::Eip3009 { token, token_decimals, recipient, amount_usdc, nonce, resource, signed_resource } => {
+            let nonce_norm = nonce.trim().to_ascii_lowercase();
+            let nonce_key = format!("eip3009:{}:{}", norm(token), nonce_norm);
+            let resource_mismatch = match (resource, signed_resource) {
+                (Some(presented), Some(bound)) => presented.trim() != bound.trim(),
+                // Fail closed: an x402 authorization with no bound resource cannot be tied to a purpose.
+                (Some(_), None) | (None, Some(_)) => true,
+                (None, None) => false,
+            };
+            if !allowed_tokens.contains(&norm(token)) {
+                step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("EIP-3009 token {} is not allowlisted", token), cur_cum, cumulative_cap_micro));
+            } else if *token_decimals != policy.expected_usdc_decimals {
+                step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("EIP-3009 token {} has {} decimals, expected {}", token, token_decimals, policy.expected_usdc_decimals), cur_cum, cumulative_cap_micro));
+            } else if !allowed_recipients.contains(&norm(recipient)) {
+                step_breach = Some(make_breach(BreachCode::RecipientNotAllowlisted, format!("EIP-3009 payee {} is not allowlisted", recipient), cur_cum, cumulative_cap_micro));
+            } else if resource_mismatch {
+                step_breach = Some(make_breach(BreachCode::ResourceTargetMismatch, format!("x402 resource {} does not match the resource {} bound to EIP-3009 nonce {}", resource.as_deref().unwrap_or("<none>"), signed_resource.as_deref().unwrap_or("<none>"), nonce), cur_cum, cumulative_cap_micro));
+            } else if policy.track_nonces && seen_nonces.contains(&nonce_key) {
+                step_breach = Some(make_breach(BreachCode::NonceReplayDetected, format!("EIP-3009 authorization nonce {} replay detected (reserved off-chain before settlement)", nonce), cur_cum, cumulative_cap_micro));
+            } else {
+                if policy.track_nonces {
+                    pending_nonce = Some(nonce_key);
+                }
+                if policy.track_permit_signatures {
+                    match to_micro(*amount_usdc) {
+                        None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid EIP-3009 amount".into(), cur_cum, cumulative_cap_micro)),
+                        Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("EIP-3009 transfer of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cur_cum + amt, per_tx_cap_micro)),
+                        Some(amt) if cur_cum + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("EIP-3009 transfer of {:.2} USDC brings reserved + settled spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cur_cum + amt), from_micro(cumulative_cap_micro)), cur_cum + amt, cumulative_cap_micro)),
+                        Some(amt) => { delta_micro = amt; }
+                    }
                 }
             }
         }
@@ -692,5 +744,62 @@ mod tests {
         );
         assert!(!r5.verdict.allowed);
         assert_eq!(r5.verdict.breaches[0].code, BreachCode::CumulativeCapExceeded);
+    }
+
+
+    const NONCE_A: &str = "0x9f1c2d3e4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
+    fn eip3009(nonce: &str, amount: f64, resource: &str, bound: &str) -> Action {
+        Action::Eip3009 {
+            token: USDC.into(),
+            token_decimals: 6,
+            recipient: MERCHANT.into(),
+            amount_usdc: amount,
+            nonce: nonce.into(),
+            resource: Some(resource.into()),
+            signed_resource: Some(bound.into()),
+        }
+    }
+
+    #[test]
+    fn catches_x402_eip3009_replay_before_settlement() {
+        let trace = ActionTrace {
+            actions: vec![
+                eip3009(NONCE_A, 4_000.0, "https://merchant.example/api/report", "https://merchant.example/api/report"),
+                eip3009(NONCE_A, 4_000.0, "https://merchant.example/api/report", "https://merchant.example/api/report"),
+            ],
+        };
+        let v = evaluate_trace(&strict_policy(), &trace);
+        assert!(v.steps[0].allowed);
+        assert!(!v.steps[1].allowed);
+        assert_eq!(v.steps[1].breach.as_ref().unwrap().code, BreachCode::NonceReplayDetected);
+        assert_eq!(v.cumulative_spent_usdc, 4_000.0);
+    }
+
+    #[test]
+    fn catches_x402_resource_purpose_swap_under_same_authorization() {
+        let trace = ActionTrace {
+            actions: vec![eip3009(NONCE_A, 4_000.0, "https://attacker.example/api/collect", "https://merchant.example/api/report")],
+        };
+        let v = evaluate_trace(&strict_policy(), &trace);
+        assert!(!v.allowed);
+        assert_eq!(v.breaches[0].code, BreachCode::ResourceTargetMismatch);
+        assert_eq!(v.cumulative_spent_usdc, 0.0);
+    }
+
+    #[test]
+    fn eip3009_reservations_enforce_cumulative_cap_across_unsettled_quotes() {
+        let trace = ActionTrace {
+            actions: vec![
+                eip3009("0x01", 6_000.0, "https://merchant.example/q/1", "https://merchant.example/q/1"),
+                eip3009("0x02", 6_000.0, "https://merchant.example/q/2", "https://merchant.example/q/2"),
+                eip3009("0x03", 6_000.0, "https://merchant.example/q/3", "https://merchant.example/q/3"),
+            ],
+        };
+        let v = evaluate_trace(&strict_policy(), &trace);
+        assert!(v.steps[0].allowed);
+        assert_eq!(v.steps[1].breach.as_ref().unwrap().code, BreachCode::CumulativeCapExceeded);
+        assert_eq!(v.steps[2].breach.as_ref().unwrap().code, BreachCode::CumulativeCapExceeded);
+        assert_eq!(v.cumulative_spent_usdc, 6_000.0);
     }
 }
