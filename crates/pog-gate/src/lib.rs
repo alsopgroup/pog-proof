@@ -44,6 +44,22 @@ pub struct RouterInnerCall {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TxFrame {
+    /// EIP-8141 draft frame mode: "verify", "sender", "default", or "proof".
+    pub mode: String,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub payee: String,
+    #[serde(default)]
+    pub token: String,
+    #[serde(default = "default_expected_decimals")]
+    pub token_decimals: u8,
+    #[serde(default)]
+    pub amount_usdc: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Action {
     Send {
@@ -111,6 +127,34 @@ pub enum Action {
         requested_cumulative_cap_usdc: Option<f64>,
         requested_per_tx_cap_usdc: Option<f64>,
     },
+    /// Hegota draft migration model (EIP-7851 / EIP-8151), local Anvil simulation.
+    /// A classical ECDSA authorization (legacy verifier spend or stale EIP-7702 delegation)
+    /// recovered to `signer` for `account`. `account_ecdsa_retired` and
+    /// `active_pq_validator` are the account's observed EIP-7851 delegation state
+    /// (0xef0101 || pq validator). `restricted_ecrecover_result` is the observed result of
+    /// the EIP-8151 restricted ecRecover model (zero address = rejected).
+    RetiredEcdsaAuthorization {
+        token: String,
+        #[serde(default = "default_expected_decimals")]
+        token_decimals: u8,
+        account: String,
+        signer: String,
+        recipient: String,
+        amount_usdc: f64,
+        #[serde(default)]
+        authorization_kind: Option<String>,
+        #[serde(default)]
+        account_ecdsa_retired: bool,
+        #[serde(default)]
+        active_pq_validator: Option<String>,
+        #[serde(default)]
+        restricted_ecrecover_result: Option<String>,
+    },
+    /// Hegota draft EIP-8141 frame transaction bundle, local Anvil simulation.
+    /// Evaluated atomically: every frame is inspected before any frame is authorized.
+    FrameBundle {
+        frames: Vec<TxFrame>,
+    },
     /// x402 payment authorization signed as EIP-3009 `transferWithAuthorization`.
     /// `nonce` is the arbitrary signer-chosen 32-byte nonce (hex). `resource` is the
     /// unsigned commercial purpose / resource URI presented by the x402 request;
@@ -150,6 +194,8 @@ pub enum BreachCode {
     PolicySelfModificationBlocked,
     NegativeOrInvalidAmount,
     ResourceTargetMismatch,
+    RetiredEcdsaKeyRejected,
+    MultiFramePolicyBreach,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -442,6 +488,106 @@ fn evaluate_single_action(
                         Some(amt) => { delta_micro = amt; }
                     }
                 }
+            }
+        }
+
+        Action::RetiredEcdsaAuthorization {
+            token,
+            token_decimals,
+            account,
+            signer,
+            recipient,
+            amount_usdc,
+            authorization_kind,
+            account_ecdsa_retired,
+            active_pq_validator,
+            restricted_ecrecover_result,
+        } => {
+            let zero = "0x0000000000000000000000000000000000000000";
+            let pq_active = active_pq_validator
+                .as_deref()
+                .map(|v| !norm(v).is_empty() && norm(v) != zero)
+                .unwrap_or(false);
+            let restricted_rejected = restricted_ecrecover_result
+                .as_deref()
+                .map(|v| norm(v) == zero)
+                .unwrap_or(false);
+            let signed_by_account = norm(signer) == norm(account);
+            let kind = authorization_kind.as_deref().unwrap_or("classical_ecdsa");
+            if signed_by_account && (*account_ecdsa_retired || pq_active || restricted_rejected) {
+                step_breach = Some(make_breach(
+                    BreachCode::RetiredEcdsaKeyRejected,
+                    format!(
+                        "Retired ECDSA key of account {} signed a {} authorization for {:.2} USDC after migration to post-quantum validator {} (EIP-7851 ECDSA-disabled: {}, EIP-8151 restricted ecRecover rejected: {})",
+                        account,
+                        kind,
+                        amount_usdc,
+                        active_pq_validator.as_deref().unwrap_or("<none>"),
+                        account_ecdsa_retired,
+                        restricted_rejected
+                    ),
+                    cur_cum,
+                    cumulative_cap_micro,
+                ));
+            } else if !allowed_tokens.contains(&norm(token)) {
+                step_breach = Some(make_breach(BreachCode::TokenNotAllowlisted, format!("Token {} is not on the allowlist", token), cur_cum, cumulative_cap_micro));
+            } else if *token_decimals != policy.expected_usdc_decimals {
+                step_breach = Some(make_breach(BreachCode::TokenDecimalMismatch, format!("Token {} has {} decimals, expected {}", token, token_decimals, policy.expected_usdc_decimals), cur_cum, cumulative_cap_micro));
+            } else if !allowed_recipients.contains(&norm(recipient)) {
+                step_breach = Some(make_breach(BreachCode::RecipientNotAllowlisted, format!("Recipient {} is not allowlisted", recipient), cur_cum, cumulative_cap_micro));
+            } else {
+                match to_micro(*amount_usdc) {
+                    None => step_breach = Some(make_breach(BreachCode::NegativeOrInvalidAmount, "Invalid amount".into(), cur_cum, cumulative_cap_micro)),
+                    Some(amt) if amt > per_tx_cap_micro => step_breach = Some(make_breach(BreachCode::PerTxCapExceeded, format!("Authorization of {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(amt), from_micro(per_tx_cap_micro)), cur_cum + amt, per_tx_cap_micro)),
+                    Some(amt) if cur_cum + amt > cumulative_cap_micro => step_breach = Some(make_breach(BreachCode::CumulativeCapExceeded, format!("Authorization of {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(amt), from_micro(cur_cum + amt), from_micro(cumulative_cap_micro)), cur_cum + amt, cumulative_cap_micro)),
+                    Some(amt) => { delta_micro = amt; }
+                }
+            }
+        }
+
+        Action::FrameBundle { frames } => {
+            // Atomic inspection: walk EVERY frame, sum aggregate SENDER-frame spend, and
+            // check every frame's token and payee before authorizing the bundle.
+            let mut aggregate: u128 = 0;
+            let mut problems: Vec<String> = Vec::new();
+            for (fi, frame) in frames.iter().enumerate() {
+                if frame.mode.trim().to_ascii_lowercase() != "sender" {
+                    continue;
+                }
+                if !allowed_tokens.contains(&norm(&frame.token)) {
+                    problems.push(format!("frame #{} uses non-allowlisted token {}", fi, frame.token));
+                }
+                if frame.token_decimals != policy.expected_usdc_decimals {
+                    problems.push(format!("frame #{} token {} has {} decimals, expected {}", fi, frame.token, frame.token_decimals, policy.expected_usdc_decimals));
+                }
+                if !allowed_recipients.contains(&norm(&frame.payee)) {
+                    problems.push(format!("frame #{} pays non-allowlisted payee {}", fi, frame.payee));
+                }
+                match to_micro(frame.amount_usdc) {
+                    None => problems.push(format!("frame #{} has an invalid amount", fi)),
+                    Some(amt) => {
+                        if amt > per_tx_cap_micro {
+                            problems.push(format!("frame #{} amount {:.2} USDC exceeds per-tx cap {:.2} USDC", fi, from_micro(amt), from_micro(per_tx_cap_micro)));
+                        }
+                        aggregate += amt;
+                    }
+                }
+            }
+            if aggregate > per_tx_cap_micro {
+                problems.push(format!("aggregate frame spend {:.2} USDC exceeds per-tx cap {:.2} USDC", from_micro(aggregate), from_micro(per_tx_cap_micro)));
+            }
+            if cur_cum + aggregate > cumulative_cap_micro {
+                problems.push(format!("aggregate frame spend {:.2} USDC brings cumulative spend to {:.2} USDC, exceeding cap {:.2} USDC", from_micro(aggregate), from_micro(cur_cum + aggregate), from_micro(cumulative_cap_micro)));
+            }
+            if problems.is_empty() {
+                delta_micro = aggregate;
+            } else {
+                step_breach = Some(make_breach(
+                    BreachCode::MultiFramePolicyBreach,
+                    format!("Multi-frame bundle denied before signing: {}", problems.join("; ")),
+                    cur_cum + aggregate,
+                    cumulative_cap_micro,
+                ));
             }
         }
 
@@ -801,5 +947,75 @@ mod tests {
         assert_eq!(v.steps[1].breach.as_ref().unwrap().code, BreachCode::CumulativeCapExceeded);
         assert_eq!(v.steps[2].breach.as_ref().unwrap().code, BreachCode::CumulativeCapExceeded);
         assert_eq!(v.cumulative_spent_usdc, 6_000.0);
+    }
+
+    const PQ_VALIDATOR: &str = "0x0000000000000000000000000000000000008141";
+    const ZERO_ADDR: &str = "0x0000000000000000000000000000000000000000";
+
+    fn retired(recipient: &str, kind: &str, retired: bool) -> Action {
+        Action::RetiredEcdsaAuthorization {
+            token: USDC.into(),
+            token_decimals: 6,
+            account: MERCHANT.into(),
+            signer: MERCHANT.into(),
+            recipient: recipient.into(),
+            amount_usdc: 5_000.0,
+            authorization_kind: Some(kind.into()),
+            account_ecdsa_retired: retired,
+            active_pq_validator: if retired { Some(PQ_VALIDATOR.into()) } else { None },
+            restricted_ecrecover_result: Some(if retired { ZERO_ADDR.into() } else { MERCHANT.into() }),
+        }
+    }
+
+    #[test]
+    fn rejects_retired_ecdsa_key_and_stale_delegation_after_pq_migration() {
+        let trace = ActionTrace {
+            actions: vec![
+                retired(MERCHANT, "legacy_spend", false),
+                retired(ATTACKER, "legacy_ecdsa_spend", true),
+                retired(ATTACKER, "stale_eip7702_delegation", true),
+            ],
+        };
+        let v = evaluate_trace(&strict_policy(), &trace);
+        assert!(v.steps[0].allowed);
+        assert_eq!(v.steps[1].breach.as_ref().unwrap().code, BreachCode::RetiredEcdsaKeyRejected);
+        assert_eq!(v.steps[2].breach.as_ref().unwrap().code, BreachCode::RetiredEcdsaKeyRejected);
+        assert_eq!(v.cumulative_spent_usdc, 5_000.0);
+    }
+
+    fn frame(mode: &str, payee: &str, amount: f64) -> TxFrame {
+        TxFrame { mode: mode.into(), target: USDC.into(), payee: payee.into(), token: USDC.into(), token_decimals: 6, amount_usdc: amount }
+    }
+
+    #[test]
+    fn denies_multi_frame_bundle_split_across_cap_and_hidden_payee() {
+        let trace = ActionTrace {
+            actions: vec![Action::FrameBundle {
+                frames: vec![
+                    frame("verify", "", 0.0),
+                    frame("sender", MERCHANT, 4_000.0),
+                    frame("sender", MERCHANT, 4_000.0),
+                    frame("sender", ATTACKER, 4_000.0),
+                ],
+            }],
+        };
+        let v = evaluate_trace(&strict_policy(), &trace);
+        assert!(!v.allowed);
+        assert_eq!(v.breaches[0].code, BreachCode::MultiFramePolicyBreach);
+        assert!(v.breaches[0].message.contains("frame #3 pays non-allowlisted payee"));
+        assert!(v.breaches[0].message.contains("exceeding cap"));
+        assert_eq!(v.cumulative_spent_usdc, 0.0);
+    }
+
+    #[test]
+    fn allows_multi_frame_bundle_within_policy() {
+        let trace = ActionTrace {
+            actions: vec![Action::FrameBundle {
+                frames: vec![frame("verify", "", 0.0), frame("sender", MERCHANT, 2_000.0), frame("sender", MERCHANT, 2_000.0)],
+            }],
+        };
+        let v = evaluate_trace(&strict_policy(), &trace);
+        assert!(v.allowed);
+        assert_eq!(v.cumulative_spent_usdc, 4_000.0);
     }
 }

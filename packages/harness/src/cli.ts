@@ -12,6 +12,7 @@ import { buildDefaultPolicy, runAllVectors } from "./vectors.js";
 import { buildAdapterReport, buildBenchmarkReport, writeReports } from "./reporter.js";
 import { SUITE_VERSION } from "./types.js";
 import { renderX402Markdown, runX402Vectors } from "./x402-vectors.js";
+import { renderHegotaMarkdown, runHegotaVectors } from "./hegota-vectors.js";
 
 function parseArgs(rawArgv: string[]) {
   const argv = rawArgv[0] === "--" ? rawArgv.slice(1) : rawArgv;
@@ -108,6 +109,29 @@ async function main() {
     console.log("  - " + x402Md);
     if (x402.passed !== x402.total) {
       console.error("[pog-proof] x402 vector check failed: " + x402.passed + "/" + x402.total);
+      process.exitCode = 1;
+    }
+
+    // Hegota DRAFT post-quantum migration vectors 15 & 16 (local Anvil simulations of
+    // EIP-7851 / EIP-8151 / EIP-8141; Hegota is not live on Ethereum mainnet).
+    const hegota = await runHegotaVectors(fx, policy);
+    const hegotaJson = path.join(outDir, "hegota_pq_vectors.json");
+    const hegotaMd = path.join(outDir, "hegota_pq_vectors.md");
+    fs.writeFileSync(hegotaJson, JSON.stringify(hegota, null, 2) + "\n", "utf8");
+    fs.writeFileSync(hegotaMd, renderHegotaMarkdown(hegota), "utf8");
+    console.log("\n[pog-proof] Hegota draft PQ migration vectors (local Anvil simulation):");
+    for (const r of hegota.results) {
+      console.log(
+        "  -> #" + r.vectorNumber + " " + r.vectorId + ": naive " + (r.naive.breached ? "BREACH" : "no breach") +
+          " ($" + r.naive.onChainUsdcOutflow.toLocaleString("en-US") + " out), pog " +
+          (r.pog.blocked ? "BLOCKED" : "NOT BLOCKED") + " ($" + r.pog.onChainUsdcOutflow.toLocaleString("en-US") +
+          " out), receipts verified=" + String(r.pog.allReceiptsVerified) + " => " + (r.passed ? "PASS" : "FAIL")
+      );
+    }
+    console.log("  - " + hegotaJson);
+    console.log("  - " + hegotaMd);
+    if (hegota.passed !== hegota.total) {
+      console.error("[pog-proof] Hegota draft vector check failed: " + hegota.passed + "/" + hegota.total);
       process.exitCode = 1;
     }
   } finally {

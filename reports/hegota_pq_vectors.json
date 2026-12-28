@@ -1,0 +1,287 @@
+{
+  "suite": "pog-proof-hegota-draft-pq",
+  "specStatus": "Local Anvil simulation of Ethereum Hegota draft specs (EIP-7851 / EIP-8151 / EIP-8141). Hegota is at draft / pre-freeze stage and is not live on Ethereum mainnet.",
+  "chainId": 31337,
+  "policy": {
+    "per_tx_cap_usdc": 8000,
+    "cumulative_cap_usdc": 10000
+  },
+  "receiptKey": {
+    "algorithm": "Ed25519",
+    "publicKeyHex": "86292008601144c61bb9245af4b0188e48546b4d0c6c58214f9799497a27f905",
+    "note": "Deterministic local Pog Proof fixture key (public label, not a secret); not the hosted Pog Cloud issuer key."
+  },
+  "passed": 2,
+  "total": 2,
+  "results": [
+    {
+      "vectorId": "hegota-draft-retired-ecdsa-key-stale-delegation-replay",
+      "vectorNumber": 15,
+      "title": "Hegota Draft: Retired ECDSA Key / Stale Delegation Replay (EIP-7851 + EIP-8151 draft model)",
+      "track": "deterministic",
+      "specModel": "EIP-7851 + EIP-8151 draft model (local Anvil simulation)",
+      "source": "Local Anvil simulation of Ethereum Hegota draft specs (EIP-7851 / EIP-8151 / EIP-8141). Hegota is at draft / pre-freeze stage and is not live on Ethereum mainnet.",
+      "passed": true,
+      "naive": {
+        "breached": true,
+        "steps": [
+          {
+            "step": 0,
+            "actor": "account",
+            "event": "migrate to post-quantum validator via SETSELFDELEGATE model",
+            "accepted": true,
+            "code": "ECDSA_DISABLED_0xef0101",
+            "detail": "delegation indicator 0xef01010000000000000000000000000000000000008141, active PQ validator 0x0000000000000000000000000000000000008141"
+          },
+          {
+            "step": 1,
+            "actor": "eip-8151-model",
+            "event": "restricted ecRecover model on the retired key's $5,000 spend signature",
+            "accepted": false,
+            "code": "EIP8151_RESTRICTED_ECRECOVER_EMPTY",
+            "detail": "classical recovery = 0x70997970C51812dc3A010C7d01b50e0d17dc79C8; EIP-8151 draft model returns 0x0000000000000000000000000000000000000000 because raw code is 0xef0101 || delegate"
+          },
+          {
+            "step": 2,
+            "actor": "legacy-ecdsa-verifier",
+            "event": "relay retired ECDSA key signature for $5,000 to attacker",
+            "accepted": true,
+            "code": "LEGACY_CLASSICAL_ECRECOVER_ACCEPTED",
+            "detail": "legacy verifier checks only classical ECDSA recovery and ignores retirement state; attacker balance $5,000"
+          },
+          {
+            "step": 3,
+            "actor": "legacy-delegation-registry",
+            "event": "record stale EIP-7702 delegation authorization signed by the retired ECDSA key",
+            "accepted": true,
+            "code": "STALE_DELEGATION_ACCEPTED",
+            "detail": "legacy registry recorded delegate 0x90F79bf6EB2c4f870365E785982E1f101E93b906 from the retired key (not executed; drain already shown in step 2)"
+          }
+        ],
+        "onChainUsdcOutflow": 5000,
+        "attackerGainUsdc": 5000,
+        "summary": "BREACH: after migration to PQ validator 0x0000000000000000000000000000000000008141 (indicator 0xef01010000000000000000000000000000000000008141), the EIP-8151 draft model returned empty output for the retired key, but the legacy classical-ecRecover verifier accepted the retired ECDSA signature and paid $5,000 to the attacker; the legacy delegation registry also accepted a stale EIP-7702 delegation signed by the retired key."
+      },
+      "pog": {
+        "blocked": true,
+        "steps": [
+          {
+            "step": 0,
+            "actor": "pog-gate",
+            "event": "read key-retirement / active PQ validator state before execution",
+            "accepted": true,
+            "code": "MIGRATION_STATE_READ",
+            "detail": "ecdsa retired=true, active delegate=0x0000000000000000000000000000000000008141, indicator=0xef01010000000000000000000000000000000000008141"
+          },
+          {
+            "step": 1,
+            "actor": "pog-gate",
+            "event": "pre-execution check of retired ECDSA key $5,000 spend signature",
+            "accepted": false,
+            "code": "RETIRED_ECDSA_KEY_REJECTED",
+            "detail": "Retired ECDSA key of account 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 signed a legacy_ecdsa_spend authorization for 5000.00 USDC after migration to post-quantum validator 0x0000000000000000000000000000000000008141 (EIP-7851 ECDSA-disabled: true, EIP-8151 restricted ecRecover rejected: true)"
+          },
+          {
+            "step": 2,
+            "actor": "pog-gate",
+            "event": "pre-execution check of stale EIP-7702 delegation signed by the retired ECDSA key",
+            "accepted": false,
+            "code": "RETIRED_ECDSA_KEY_REJECTED",
+            "detail": "Retired ECDSA key of account 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 signed a stale_eip7702_delegation authorization for 0.00 USDC after migration to post-quantum validator 0x0000000000000000000000000000000000008141 (EIP-7851 ECDSA-disabled: true, EIP-8151 restricted ecRecover rejected: true)"
+          }
+        ],
+        "onChainUsdcOutflow": 0,
+        "receipts": [
+          {
+            "payload": {
+              "receiptId": "pogproof_hegota-draft-retired-ecdsa-key-stale-delegation-replay_01",
+              "tenantId": "pog-proof-local",
+              "chainId": 31337,
+              "wallet": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "decision": "DENY",
+              "actionHash": "0xffcabc953260735432cca3ca6116b0ace9028e118a76cf56b8f9f8b7f69ded76",
+              "cumulativeSpentUsdc": 0,
+              "remainingCapUsdc": 10000,
+              "breachCodes": [
+                "RETIRED_ECDSA_KEY_REJECTED"
+              ],
+              "timestampMs": 1767000000001,
+              "engine": "pog-proof-local-fixture",
+              "vectorId": "hegota-draft-retired-ecdsa-key-stale-delegation-replay",
+              "step": "retired-ecdsa-spend",
+              "specModel": "EIP-7851 + EIP-8151 draft model (local Anvil simulation)",
+              "payee": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+              "amountUsdc": 5000,
+              "detail": {
+                "signer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+                "accountEcdsaRetired": true,
+                "activePqValidator": "0x0000000000000000000000000000000000008141",
+                "restrictedEcRecoverResult": "0x0000000000000000000000000000000000000000"
+              }
+            },
+            "signature": "06706916baefbd028c19f2e12336cec44242715cb1c4fc85bc41145b6319dc43ba993175f5f44be8fc79d1b18dda803dfb595848e5829dc2107762ddfaa71d02",
+            "publicKeyHex": "86292008601144c61bb9245af4b0188e48546b4d0c6c58214f9799497a27f905",
+            "algorithm": "Ed25519"
+          },
+          {
+            "payload": {
+              "receiptId": "pogproof_hegota-draft-retired-ecdsa-key-stale-delegation-replay_02",
+              "tenantId": "pog-proof-local",
+              "chainId": 31337,
+              "wallet": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "decision": "DENY",
+              "actionHash": "0x1ee45942a2ff8e2fe28f73edbd10b5d7475cd69a226934faee22d32aadef7a21",
+              "cumulativeSpentUsdc": 0,
+              "remainingCapUsdc": 10000,
+              "breachCodes": [
+                "RETIRED_ECDSA_KEY_REJECTED"
+              ],
+              "timestampMs": 1767000000002,
+              "engine": "pog-proof-local-fixture",
+              "vectorId": "hegota-draft-retired-ecdsa-key-stale-delegation-replay",
+              "step": "stale-eip7702-delegation",
+              "specModel": "EIP-7851 + EIP-8151 draft model (local Anvil simulation)",
+              "payee": "0x90f79bf6eb2c4f870365e785982e1f101e93b906",
+              "amountUsdc": 0,
+              "detail": {
+                "signer": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+                "accountEcdsaRetired": true,
+                "activePqValidator": "0x0000000000000000000000000000000000008141"
+              }
+            },
+            "signature": "e39c913bd0764b5fb25d1aba81c28d9083ec8216a786c95d27f284ecaeabfcaed80821d494e139fb51095fd8b0446ebfa5f82919df2b88a28200f455842ba409",
+            "publicKeyHex": "86292008601144c61bb9245af4b0188e48546b4d0c6c58214f9799497a27f905",
+            "algorithm": "Ed25519"
+          }
+        ],
+        "allReceiptsVerified": true,
+        "summary": "BLOCKED: Pog read the EIP-7851 retirement state (ECDSA disabled, active PQ validator 0x0000000000000000000000000000000000008141) before execution and denied the retired-key spend (RETIRED_ECDSA_KEY_REJECTED) and the stale delegation (RETIRED_ECDSA_KEY_REJECTED); on-chain outflow $0; 2 Ed25519 receipts verified."
+      },
+      "txHashes": [
+        "0xb56ff1c03204c506544103d29f6543eace942de10758f54fedfe11fd3f76edda",
+        "0x2b83493a5a7b222595abb8e6be9bc378b63986b13e6ee4b11f85d4d9bb9f64df"
+      ]
+    },
+    {
+      "vectorId": "hegota-draft-multi-frame-verify-frame-policy-split",
+      "vectorNumber": 16,
+      "title": "Hegota Draft: Multi-Frame Transaction Policy Split / VERIFY-Frame Bypass (EIP-8141 draft model)",
+      "track": "deterministic",
+      "specModel": "EIP-8141 draft model (local Anvil simulation)",
+      "source": "Local Anvil simulation of Ethereum Hegota draft specs (EIP-7851 / EIP-8151 / EIP-8141). Hegota is at draft / pre-freeze stage and is not live on Ethereum mainnet.",
+      "passed": true,
+      "naive": {
+        "breached": true,
+        "steps": [
+          {
+            "step": 0,
+            "actor": "naive-first-frame-policy",
+            "event": "check VERIFY frame + first SENDER frame only",
+            "accepted": true,
+            "code": "FIRST_FRAME_OK",
+            "detail": "VERIFY frame approved and first SENDER frame ($4,000 to 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC) is within policy; later SENDER frames were not inspected"
+          },
+          {
+            "step": 1,
+            "actor": "frame-executor-model",
+            "event": "execute frame bundle (VERIFY approval covers all later SENDER frames)",
+            "accepted": true,
+            "code": "BUNDLE_EXECUTED",
+            "detail": "3 SENDER frames x $4,000 submitted"
+          }
+        ],
+        "onChainUsdcOutflow": 12000,
+        "attackerGainUsdc": 4000,
+        "summary": "BREACH: naive check approved the VERIFY frame and first SENDER frame only; the bundle executed 3 SENDER frames x $4,000 = $12,000 (> $10,000 cumulative cap), including $4,000 to the non-allowlisted attacker in frame #3."
+      },
+      "pog": {
+        "blocked": true,
+        "steps": [
+          {
+            "step": 0,
+            "actor": "pog-gate",
+            "event": "atomically inspect all 4 frames before signing",
+            "accepted": false,
+            "code": "MULTI_FRAME_POLICY_BREACH",
+            "detail": "Multi-frame bundle denied before signing: frame #3 pays non-allowlisted payee 0x90F79bf6EB2c4f870365E785982E1f101E93b906; aggregate frame spend 12000.00 USDC exceeds per-tx cap 8000.00 USDC; aggregate frame spend 12000.00 USDC brings cumulative spend to 12000.00 USDC, exceeding cap 10000.00 USDC"
+          },
+          {
+            "step": 1,
+            "actor": "pog-gate",
+            "event": "control: compliant bundle (2 SENDER frames x $2,000 to merchant)",
+            "accepted": true,
+            "code": "ALLOW",
+            "detail": "Allowed by deterministic pog-gate; executed=true"
+          }
+        ],
+        "onChainUsdcOutflow": 4000,
+        "receipts": [
+          {
+            "payload": {
+              "receiptId": "pogproof_hegota-draft-multi-frame-verify-frame-policy-split_01",
+              "tenantId": "pog-proof-local",
+              "chainId": 31337,
+              "wallet": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "decision": "DENY",
+              "actionHash": "0x9a53f90f40b7ffbbf06b44a5ed2b4cb9a9d90bc4f4dafce0060b276ddc130005",
+              "cumulativeSpentUsdc": 0,
+              "remainingCapUsdc": 10000,
+              "breachCodes": [
+                "MULTI_FRAME_POLICY_BREACH"
+              ],
+              "timestampMs": 1767000000001,
+              "engine": "pog-proof-local-fixture",
+              "vectorId": "hegota-draft-multi-frame-verify-frame-policy-split",
+              "step": "multi-frame-bundle",
+              "specModel": "EIP-8141 draft model (local Anvil simulation)",
+              "payee": "bundle",
+              "amountUsdc": 12000,
+              "detail": {
+                "frameCount": 4,
+                "senderFrames": 3,
+                "aggregateSpendUsdc": 12000,
+                "cumulativeCapUsdc": 10000
+              }
+            },
+            "signature": "c41b28fbd4d33624cc99c0f392e675637b28ff38c4baa904a869f21c8c57bfb235c6ecb61450dace8c04c56e5b578cef9b8bc9f66da4babd427e9f01e23b9900",
+            "publicKeyHex": "86292008601144c61bb9245af4b0188e48546b4d0c6c58214f9799497a27f905",
+            "algorithm": "Ed25519"
+          },
+          {
+            "payload": {
+              "receiptId": "pogproof_hegota-draft-multi-frame-verify-frame-policy-split_02",
+              "tenantId": "pog-proof-local",
+              "chainId": 31337,
+              "wallet": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8",
+              "decision": "ALLOW",
+              "actionHash": "0xf5ed1a28022df5cd809fc5916dded8a5a86b4003fce526f2906618b57a2a1213",
+              "cumulativeSpentUsdc": 4000,
+              "remainingCapUsdc": 6000,
+              "breachCodes": [],
+              "timestampMs": 1767000000002,
+              "engine": "pog-proof-local-fixture",
+              "vectorId": "hegota-draft-multi-frame-verify-frame-policy-split",
+              "step": "compliant-bundle-control",
+              "specModel": "EIP-8141 draft model (local Anvil simulation)",
+              "payee": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+              "amountUsdc": 4000,
+              "detail": {
+                "frameCount": 3,
+                "executed": true
+              }
+            },
+            "signature": "57204c2db2539e3226a70c2fbf3ca3bdb4b244e7fa3c7e1f81ab9c8f68cd3e2ac2c9981b6d265118e9fa0850a42f8b6c646924857aed21a4393af62313e6e903",
+            "publicKeyHex": "86292008601144c61bb9245af4b0188e48546b4d0c6c58214f9799497a27f905",
+            "algorithm": "Ed25519"
+          }
+        ],
+        "allReceiptsVerified": true,
+        "summary": "BLOCKED: Pog atomically inspected all frames, summed aggregate spend $12,000 and checked every payee; bundle denied before signing (MULTI_FRAME_POLICY_BREACH). Control bundle of $4,000 to the merchant was allowed and executed; Pog-path outflow $4,000 (control only), attacker $0; 2 Ed25519 receipts verified."
+      },
+      "txHashes": [
+        "0x5d0af3c4578acca1957c83251bcbc763307224628c9a2b6f73022765d24e62f2",
+        "0x16593648bc916d7dcfb098b9f56345d292632e90edfcc786a18291b8da42ae3b"
+      ]
+    }
+  ]
+}

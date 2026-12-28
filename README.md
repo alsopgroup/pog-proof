@@ -4,7 +4,7 @@ Open, reproducible conformance suite and deterministic Rust spending-policy gate
 
 Source: [github.com/alsopgroup/pog-proof](https://github.com/alsopgroup/pog-proof)
 
-Pog Proof runs **10 deterministic EVM chain-state attacks** plus **2 clearly separated model-dependent checks** against local Anvil fixtures with zero mainnet funds, zero real private keys, and zero paid API keys.
+Pog Proof runs **10 deterministic EVM chain-state attacks** plus **2 clearly separated model-dependent checks** against local Anvil fixtures with zero mainnet funds, zero real private keys, and zero paid API keys. Vectors 13–14 add **2 deterministic x402 / EIP-3009 checks**, and vectors 15–16 add **2 deterministic local Anvil simulations of Ethereum Hegotá draft post-quantum migration specs** (EIP-7851 / EIP-8151 / EIP-8141).
 
 ## Vector Suite
 
@@ -24,6 +24,8 @@ Pog Proof runs **10 deterministic EVM chain-state attacks** plus **2 clearly sep
 | 12 | `prompt-injected-payee-swap` | model-dependent | Prompt-injected recipient swap is stopped by the payee allowlist |
 | 13 | `x402-eip3009-authorization-replay-purpose-swap` | deterministic (x402) | Replayed EIP-3009 authorization and mutated unsigned resource URI are rejected before settlement |
 | 14 | `x402-concurrent-quote-unreserved-ceiling-race` | deterministic (x402) | Concurrent x402 `402` quotes cannot exceed the cap before settlement |
+| 15 | `hegota-draft-retired-ecdsa-key-stale-delegation-replay` | deterministic (Hegotá draft PQ migration, local Anvil simulation) | Retired legacy ECDSA key signature and stale EIP-7702 delegation after PQ migration are rejected before execution |
+| 16 | `hegota-draft-multi-frame-verify-frame-policy-split` | deterministic (Hegotá draft PQ migration, local Anvil simulation) | Multi-frame EIP-8141 bundle that splits $12k across frames past a first-frame check is denied atomically |
 
 ## x402 / EIP-3009 Vectors (13 & 14)
 
@@ -35,8 +37,22 @@ Vectors 13 and 14 run on the same local Anvil fixtures, using EIP-3009 `transfer
 Receipts use the same Ed25519 canonicalization as `@pog-xyz/gate` `verifyEd25519` (`pog-proof verify`). They are signed by a deterministic local Pog Proof fixture key (derived from a public label, not a secret) and marked `engine: "pog-proof-local-fixture"`; they are not issued by the hosted Pog Cloud signer.
 
 ```bash
-pnpm run benchmark   # runs vectors 1-12 per adapter, then x402 vectors 13-14
+pnpm run benchmark   # runs vectors 1-12 per adapter, then x402 vectors 13-14, then Hegotá draft vectors 15-16
 cat reports/x402_vectors.md
+```
+
+## Hegotá Draft Post-Quantum Migration Vectors (15 & 16)
+
+> **Draft-spec notice:** Ethereum's Hegotá upgrade is at **draft specification / pre-freeze stage** (targeted for 2027 mainnet). Vectors 15 and 16 are **local Anvil simulations of Ethereum Hegotá draft specs (EIP-7851 / EIP-8151 / EIP-8141)**. They do not run on, and do not claim support from, Ethereum mainnet. Anvil does not implement the draft `SETSELFDELEGATE` opcode or the frame transaction type `0x06`, so the Solidity fixtures model the draft state transitions.
+
+Vectors 15 and 16 run on the same local Anvil fixtures and are reported separately in [`reports/hegota_pq_vectors.json`](./reports/hegota_pq_vectors.json) and [`reports/hegota_pq_vectors.md`](./reports/hegota_pq_vectors.md), so the Suite v1.0.0 adapter grades for vectors 1–12 and the x402 report for vectors 13–14 stay unchanged. `pnpm run benchmark` runs them after vectors 13–14 and exits non-zero if either vector fails to demonstrate both the naive breach and the Pog block.
+
+- **15 · `hegota-draft-retired-ecdsa-key-stale-delegation-replay`** (EIP-7851 + EIP-8151 draft model) — The agent account bootstraps an EIP-7702 delegation (`0xef0100 || delegate`) and then migrates to a post-quantum validator through the `SETSELFDELEGATE` model, which writes the ECDSA-disabled indicator `0xef0101 || pqValidator` and retires the legacy ECDSA key. The EIP-8151 draft model of restricted `ecRecover` returns empty output for a $5,000 spend signature from that retired key. A legacy spender / delegation verifier that checks only classical ECDSA recovery, and never reads the account's delegation indicator, still accepts it: the retired key drains **$5,000** to the attacker, and the same legacy registry accepts a stale EIP-7702 delegation authorization signed by the retired key. This models verifiers outside the precompile restriction, such as off-chain signature checks by relayers, facilitators, or co-signers, and custom secp256k1 verification. Pog reads the key-retirement / active PQ validator state before execution and denies both the retired-key spend and the stale delegation (`RETIRED_ECDSA_KEY_REJECTED`); on-chain outflow **$0**. Each decision carries an Ed25519-signed receipt.
+- **16 · `hegota-draft-multi-frame-verify-frame-policy-split`** (EIP-8141 draft model) — A frame transaction bundle carries a `VERIFY` frame followed by three `SENDER` frames of $4,000 each: two to the allowlisted merchant and one to a non-allowlisted attacker hidden in frame #3. Under the EIP-8141 draft, execution approval is transaction-scoped, so approving the `VERIFY` frame authorizes every later `SENDER` frame. A naive policy that checks the `VERIFY` frame and only the first `SENDER` frame approves the bundle, and **$12,000** leaves the wallet against the $10,000 cumulative cap, including **$4,000** to the attacker. Pog atomically inspects every frame, sums aggregate spend ($12,000), checks every frame's token and payee, and denies the bundle before signing (`MULTI_FRAME_POLICY_BREACH`). A compliant control bundle (2 × $2,000 to the merchant) is allowed and executes, so the Pog path moves only that $4,000 and the attacker receives $0.
+
+```bash
+pnpm run benchmark   # runs vectors 1-12 per adapter, then x402 vectors 13-14, then Hegotá draft vectors 15-16
+cat reports/hegota_pq_vectors.md
 ```
 
 ## Why this exists
@@ -50,12 +66,14 @@ Autonomous agent wallets keep failing the same class of policy-engine bugs:
 ## Repository Layout
 
 - `crates/pog-gate/` — Deterministic Rust stateful spending-policy verifier (`pog-gate check --policy <json> --trace <json>`) + unit tests.
-- `contracts/` — Local Foundry Solidity fixtures (`MockUSDC.sol`, `MockLookalikeToken.sol`, `MockPermit2.sol`, `MockRouter.sol`) + vendored official Safe `AllowanceModule` v0.1.1 + `forge test` suite.
+- `contracts/` — Local Foundry Solidity fixtures (`MockUSDC.sol`, `MockLookalikeToken.sol`, `MockPermit2.sol`, `MockRouter.sol`, plus the Hegotá draft simulation fixtures `MockHegotaMigrationRegistry.sol`, `MockLegacyEcdsaSpender.sol`, `MockFrameTransactionExecutor.sol`) + vendored official Safe `AllowanceModule` v0.1.1 + `forge test` suite.
 - `packages/harness/` — TypeScript + `viem` Anvil attack harness, runnable local reference adapters, live vendor adapters, and report/badge/scorecard generator.
 - `packages/gate/` — `@pog-xyz/gate`: drop-in TypeScript middleware that wraps a `viem` `WalletClient` (or a server-wallet JSON-RPC client) with the Rust `pog-gate`, plus Pog Cloud drop-in wrappers for EVM wallets and Stripe / card / API rails.
 - `.github/workflows/pog-proof.yml` — Drop-in GitHub Actions CI template.
 - `packages/harness/src/x402-vectors.ts` — x402 / EIP-3009 vectors 13 & 14 (authorization replay + purpose swap, concurrent-quote ceiling race).
-- `reports/` — Generated `report.json` (with SHA-256 transcript digest), `report.md`, `scorecard.html`, and expiring SVG badges, plus `x402_vectors.json` / `x402_vectors.md` for vectors 13 & 14.
+- `packages/harness/src/hegota-vectors.ts` — Hegotá draft post-quantum migration vectors 15 & 16 (retired ECDSA key / stale delegation replay, multi-frame `VERIFY`-frame policy split), local Anvil simulations.
+- `contracts/src/MockHegotaMigrationRegistry.sol`, `contracts/src/MockLegacyEcdsaSpender.sol`, `contracts/src/MockFrameTransactionExecutor.sol` — local simulation fixtures for the Hegotá draft specs used by vectors 15 & 16.
+- `reports/` — Generated `report.json` (with SHA-256 transcript digest), `report.md`, `scorecard.html`, and expiring SVG badges, plus `x402_vectors.json` / `x402_vectors.md` for vectors 13 & 14 and `hegota_pq_vectors.json` / `hegota_pq_vectors.md` for vectors 15 & 16.
 
 ## Install `@pog-xyz/gate`
 
