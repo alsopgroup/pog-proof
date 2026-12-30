@@ -13,8 +13,8 @@ interface VmH {
     function expectRevert(bytes calldata revertData) external;
 }
 
-/// @notice Tests for the LOCAL ANVIL SIMULATION fixtures of draft Hegota specs
-///         (EIP-7851 / EIP-8151 / EIP-8141). Hegota is not live on Ethereum mainnet.
+/// @notice Tests for the LOCAL ANVIL SIMULATION fixtures of pre-freeze Bogotá draft specs (formerly Hegotá;
+///         EIP-7851 / EIP-8151 / EIP-8141). Bogotá (formerly part of Hegotá) is not live on Ethereum mainnet.
 contract HegotaFixturesTest {
     VmH constant vm = VmH(address(uint160(uint256(keccak256("hevm cheat code")))));
 

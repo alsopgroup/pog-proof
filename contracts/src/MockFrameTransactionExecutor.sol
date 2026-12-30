@@ -6,8 +6,7 @@ interface IFrameUSDC {
 }
 
 /// @title MockFrameTransactionExecutor
-/// @notice LOCAL ANVIL SIMULATION of the draft EIP-8141 Frame Transaction model (Hegota,
-///         not live on Ethereum mainnet; Anvil has no frame transaction type 0x06).
+/// @notice LOCAL ANVIL SIMULATION of the draft EIP-8141 Frame Transaction model (pre-freeze Bogotá draft specs, formerly Hegotá; not live on Ethereum mainnet; Anvil has no frame transaction type 0x06).
 ///
 ///         A bundle is a VERIFY frame (mode 1) followed by SENDER frames (mode 2). The VERIFY
 ///         frame models a validator that grants APPROVE_EXECUTION. Per the EIP-8141 draft

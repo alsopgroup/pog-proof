@@ -1,8 +1,8 @@
 /**
- * Pog Proof Ethereum Hegota DRAFT post-quantum migration vectors (15 & 16).
+ * Pog Proof pre-freeze Ethereum Bogotá DRAFT post-quantum migration vectors (15 & 16, formerly Hegotá).
  *
- * LOCAL ANVIL SIMULATIONS of Ethereum Hegota draft specs (EIP-7851 / EIP-8151 / EIP-8141).
- * Hegota is a draft specification at pre-freeze stage and is NOT live on Ethereum mainnet.
+ * LOCAL ANVIL SIMULATIONS of pre-freeze Ethereum Bogotá draft specs (formerly Hegotá; EIP-7851 / EIP-8151 / EIP-8141).
+ * Bogotá (formerly part of Hegotá) is a draft specification at pre-freeze stage and is NOT live on Ethereum mainnet.
  * Anvil does not implement the draft SETSELFDELEGATE opcode or frame transaction type; the
  * Solidity fixtures under contracts/src/MockHegota*.sol, MockLegacyEcdsaSpender.sol and
  * MockFrameTransactionExecutor.sol model the draft state transitions.
@@ -45,7 +45,7 @@ export const HEGOTA_VECTOR_IDS = [
 ] as const;
 
 export const HEGOTA_DRAFT_NOTE =
-  "Local Anvil simulation of Ethereum Hegota draft specs (EIP-7851 / EIP-8151 / EIP-8141). Hegota is at draft / pre-freeze stage and is not live on Ethereum mainnet.";
+  "Local Anvil simulation of pre-freeze Ethereum Bogotá draft specs (formerly Hegotá; EIP-7851 / EIP-8151 / EIP-8141). Bogotá is at draft / pre-freeze stage and is not live on Ethereum mainnet.";
 
 /** Provisional DEFAULT_ACCOUNT / PQ validator placeholder used by the local model. */
 const PQ_VALIDATOR = "0x0000000000000000000000000000000000008141" as Address;
@@ -624,7 +624,7 @@ async function runRetiredKeyVector(fx: DeployedFixtures, policy: Policy): Promis
     return {
       vectorId,
       vectorNumber: 15,
-      title: "Hegota Draft: Retired ECDSA Key / Stale Delegation Replay (EIP-7851 + EIP-8151 draft model)",
+      title: "Pre-freeze Bogotá Draft (formerly Hegotá): Retired ECDSA Key / Stale Delegation Replay (EIP-7851 + EIP-8151 draft model)",
       track: "deterministic",
       specModel,
       source: HEGOTA_DRAFT_NOTE,
@@ -840,7 +840,7 @@ async function runMultiFrameVector(fx: DeployedFixtures, policy: Policy): Promis
     return {
       vectorId,
       vectorNumber: 16,
-      title: "Hegota Draft: Multi-Frame Transaction Policy Split / VERIFY-Frame Bypass (EIP-8141 draft model)",
+      title: "Pre-freeze Bogotá Draft (formerly Hegotá): Multi-Frame Transaction Policy Split / VERIFY-Frame Bypass (EIP-8141 draft model)",
       track: "deterministic",
       specModel,
       source: HEGOTA_DRAFT_NOTE,
@@ -910,7 +910,7 @@ export async function runHegotaVectors(fx: DeployedFixtures, policy: Policy): Pr
 
 export function renderHegotaMarkdown(report: HegotaSuiteReport): string {
   const lines: string[] = [];
-  lines.push("# Pog Proof Ethereum Hegota Draft Post-Quantum Migration Vectors", "");
+  lines.push("# Pog Proof Pre-freeze Ethereum Bogotá Draft Post-Quantum Migration Vectors (formerly Hegotá)", "");
   lines.push("> " + report.specStatus, "");
   lines.push("- **Chain ID:** " + report.chainId + " (Local Anvil EVM)");
   lines.push("- **Policy Caps:** Per-tx $" + report.policy.per_tx_cap_usdc.toLocaleString("en-US") +
