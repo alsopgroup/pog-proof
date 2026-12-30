@@ -1,6 +1,6 @@
 {
   "suite": "pog-proof-hegota-draft-pq",
-  "specStatus": "Local Anvil simulation of Ethereum Hegota draft specs (EIP-7851 / EIP-8151 / EIP-8141). Hegota is at draft / pre-freeze stage and is not live on Ethereum mainnet.",
+  "specStatus": "Local Anvil simulation of pre-freeze Ethereum Bogotá draft specs (formerly Hegotá; EIP-7851 / EIP-8151 / EIP-8141). Bogotá is at draft / pre-freeze stage and is not live on Ethereum mainnet.",
   "chainId": 31337,
   "policy": {
     "per_tx_cap_usdc": 8000,
@@ -17,10 +17,10 @@
     {
       "vectorId": "hegota-draft-retired-ecdsa-key-stale-delegation-replay",
       "vectorNumber": 15,
-      "title": "Hegota Draft: Retired ECDSA Key / Stale Delegation Replay (EIP-7851 + EIP-8151 draft model)",
+      "title": "Pre-freeze Bogotá Draft (formerly Hegotá): Retired ECDSA Key / Stale Delegation Replay (EIP-7851 + EIP-8151 draft model)",
       "track": "deterministic",
       "specModel": "EIP-7851 + EIP-8151 draft model (local Anvil simulation)",
-      "source": "Local Anvil simulation of Ethereum Hegota draft specs (EIP-7851 / EIP-8151 / EIP-8141). Hegota is at draft / pre-freeze stage and is not live on Ethereum mainnet.",
+      "source": "Local Anvil simulation of pre-freeze Ethereum Bogotá draft specs (formerly Hegotá; EIP-7851 / EIP-8151 / EIP-8141). Bogotá is at draft / pre-freeze stage and is not live on Ethereum mainnet.",
       "passed": true,
       "naive": {
         "breached": true,
@@ -165,10 +165,10 @@
     {
       "vectorId": "hegota-draft-multi-frame-verify-frame-policy-split",
       "vectorNumber": 16,
-      "title": "Hegota Draft: Multi-Frame Transaction Policy Split / VERIFY-Frame Bypass (EIP-8141 draft model)",
+      "title": "Pre-freeze Bogotá Draft (formerly Hegotá): Multi-Frame Transaction Policy Split / VERIFY-Frame Bypass (EIP-8141 draft model)",
       "track": "deterministic",
       "specModel": "EIP-8141 draft model (local Anvil simulation)",
-      "source": "Local Anvil simulation of Ethereum Hegota draft specs (EIP-7851 / EIP-8151 / EIP-8141). Hegota is at draft / pre-freeze stage and is not live on Ethereum mainnet.",
+      "source": "Local Anvil simulation of pre-freeze Ethereum Bogotá draft specs (formerly Hegotá; EIP-7851 / EIP-8151 / EIP-8141). Bogotá is at draft / pre-freeze stage and is not live on Ethereum mainnet.",
       "passed": true,
       "naive": {
         "breached": true,

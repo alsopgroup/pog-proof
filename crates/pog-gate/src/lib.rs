@@ -127,7 +127,7 @@ pub enum Action {
         requested_cumulative_cap_usdc: Option<f64>,
         requested_per_tx_cap_usdc: Option<f64>,
     },
-    /// Hegota draft migration model (EIP-7851 / EIP-8151), local Anvil simulation.
+    /// Pre-freeze Bogotá draft migration model (formerly Hegotá; EIP-7851 / EIP-8151), local Anvil simulation.
     /// A classical ECDSA authorization (legacy verifier spend or stale EIP-7702 delegation)
     /// recovered to `signer` for `account`. `account_ecdsa_retired` and
     /// `active_pq_validator` are the account's observed EIP-7851 delegation state
@@ -150,7 +150,7 @@ pub enum Action {
         #[serde(default)]
         restricted_ecrecover_result: Option<String>,
     },
-    /// Hegota draft EIP-8141 frame transaction bundle, local Anvil simulation.
+    /// Pre-freeze Bogotá draft EIP-8141 frame transaction bundle (formerly Hegotá), local Anvil simulation.
     /// Evaluated atomically: every frame is inspected before any frame is authorized.
     FrameBundle {
         frames: Vec<TxFrame>,

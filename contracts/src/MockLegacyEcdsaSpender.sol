@@ -6,7 +6,7 @@ interface IFixtureUSDC {
 }
 
 /// @title MockLegacyEcdsaSpender
-/// @notice LOCAL ANVIL SIMULATION fixture for Hegota draft migration vectors.
+/// @notice LOCAL ANVIL SIMULATION fixture for pre-freeze Bogotá draft migration vectors (formerly Hegotá).
 ///         A legacy spender / delegation verifier that authorizes payouts with CLASSICAL
 ///         ECDSA recovery and never consults the account's delegation indicator or
 ///         retirement state. It stands in for verifiers outside the EIP-8151 precompile

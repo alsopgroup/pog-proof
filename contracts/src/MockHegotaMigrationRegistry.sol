@@ -2,8 +2,8 @@
 pragma solidity ^0.8.24;
 
 /// @title MockHegotaMigrationRegistry
-/// @notice LOCAL ANVIL SIMULATION of draft Ethereum Hegota specs (EIP-7851 / EIP-8151).
-///         Hegota is NOT live on Ethereum mainnet; Anvil does not implement the draft
+/// @notice LOCAL ANVIL SIMULATION of pre-freeze Ethereum Bogotá draft specs (formerly Hegotá; EIP-7851 / EIP-8151).
+///         Bogotá (formerly part of Hegotá) is NOT live on Ethereum mainnet; Anvil does not implement the draft
 ///         SETSELFDELEGATE opcode (0xA7) or the EIP-8151 restricted ecRecover precompile.
 ///         This fixture records the delegation-indicator state those drafts describe and
 ///         models the EIP-8151 account-code check on top of classical ECDSA recovery.
